@@ -46,8 +46,9 @@ none. Instead:
 
 ### Ranking and de-duplication
 
-Search results are ordered by seeder count (see below): torrents with seeders first, then those not
-yet checked, then those trackers know nobody for. Ties go to how often a torrent has been *seen* -
+With a query typed, search results are ordered by seeder count (see below): torrents with seeders
+first, then those not yet checked, then those trackers know nobody for. With an empty box the list
+shows the most recently seen. Either way a column header overrides it. Ties go to how often a torrent has been *seen* -
 every `get_peers`/`announce_peer` the crawler observes for an already-indexed hash bumps that counter
 (batched, flushed every few seconds). A hash that a node merely handed over as a sample only shows the
 torrent exists and doesn't raise its count. A hash that was observed but couldn't be resolved is
@@ -143,6 +144,19 @@ Downloads you add and folders you share are remembered and resume the next time 
 your files. If the crawler's UDP port is already taken, the app still starts - the Network tab's
 activity log says so, and downloads and sharing keep working.
 
+### Using the window
+
+- **Search** runs as you type. Click a column header to sort the whole index by it, click again to
+  reverse, and a third time for the default order. **Show files...** lists what is inside a result
+  before you download it. The list stops refreshing while you are scrolled down.
+- **Downloads** shows the time left. Double-click a transfer to open its folder. **Add Magnet...**
+  fills itself in if a magnet link is on the clipboard.
+- **Library** and **Downloads** can copy a magnet link, so you can hand a share to someone. A link
+  copied for a download leaves trackers out, because a tracker address can contain a private key.
+- Keys: **Ctrl+F** search, **Enter** download the selected result, **Esc** clear the search box,
+  **F5** refresh, **Delete** remove a transfer (it asks first).
+- The window size, tab, category, "Hide adult" and sort order are remembered.
+
 ## Tests
 
 ```bash
@@ -158,6 +172,12 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 
 ## Known limitations / next steps
 
+- **Lookups limit how fast the index grows.** The crawler finds far more info-hashes than can be
+  looked up: in a five-minute measurement about 16 new ones a second against about 1.5 lookups a
+  second, so most are never tried. A two-day run indexed about 1,300 torrents an hour.
+- **The index is never pruned.** After two days it held about 66,000 torrents in 280 MB, and it only
+  grows. Planned: a size or age limit in Settings and a "Prune now" button, always keeping anything
+  you are downloading or sharing.
 - **Metadata hit-rate.** Resolution relies on MonoTorrent finding peers for each hash. The
   `announce_peer` observation already carries the announcing peer's address and port, which could be
   handed to the engine as a direct hint (as magnetico does) - this would resolve far more torrents.

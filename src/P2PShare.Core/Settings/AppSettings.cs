@@ -13,6 +13,24 @@ public sealed class SavedDownload
     public string Source { get; set; } = "";
 }
 
+/// <summary>How the window and search view were left, restored at the next start.</summary>
+public sealed class UiState
+{
+    public int WindowWidth { get; set; } = 1000;
+    public int WindowHeight { get; set; } = 680;
+    public bool Maximized { get; set; }
+    public int SelectedTab { get; set; }
+
+    /// <summary>A category name, or empty for all of them.</summary>
+    public string SearchCategory { get; set; } = "";
+
+    /// <summary>Public DHT traffic includes plenty of adult material; left out unless asked for.</summary>
+    public bool HideAdult { get; set; } = true;
+
+    public string SearchSort { get; set; } = "Default";
+    public bool SearchSortDescending { get; set; } = true;
+}
+
 public sealed class AppSettings
 {
     /// <summary>Set this environment variable to keep all app data somewhere other than <c>~/.p2pshare</c>.</summary>
@@ -42,6 +60,8 @@ public sealed class AppSettings
 
     /// <summary>Periodically ask the trackers how many seeders each indexed torrent has.</summary>
     public bool ScrapeSeederCounts { get; set; } = true;
+
+    public UiState Ui { get; set; } = new();
 
     /// <summary>
     /// Held while the lists above are mutated or serialized, so a background thread adding a
@@ -79,6 +99,7 @@ public sealed class AppSettings
                     loaded.AppDataDirectory = appDataDirectory;
                     loaded.SharedPaths ??= new();
                     loaded.Downloads ??= new();
+                    loaded.Ui ??= new();
                     // A settings.json from an older version has no list at all (the built-in one
                     // applies), whereas an empty list is a deliberate "no trackers". Hand edits are
                     // cleaned up the same way the Settings tab cleans them.

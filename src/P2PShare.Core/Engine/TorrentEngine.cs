@@ -3,6 +3,7 @@ using MonoTorrent;
 using MonoTorrent.BEncoding;
 using MonoTorrent.Client;
 using P2PShare.Core.Net;
+using P2PShare.Core.Search;
 
 namespace P2PShare.Core.Engine;
 
@@ -29,7 +30,10 @@ public sealed record TransferSnapshot(
     int AvailablePeers,
     TorrentState State,
     string SavePath,
-    bool IsSeedOnly);
+    bool IsSeedOnly,
+    // Where this transfer's own files are: its folder for a multi-file torrent, else SavePath.
+    // Empty until a magnet link's metadata has arrived.
+    string Folder = "");
 
 /// <summary>
 /// Thin wrapper around MonoTorrent's <see cref="ClientEngine"/>: real BitTorrent download/seed/DHT
@@ -300,7 +304,28 @@ public sealed class TorrentEngine : IAsyncDisposable
             manager.Peers.Available,
             manager.State,
             manager.SavePath,
-            seedOnly);
+            seedOnly,
+            manager.ContainingDirectory ?? "");
+    }
+
+    /// <summary>
+    /// A magnet link for a transfer, or null if there is no such transfer. Trackers are included only
+    /// for torrents this app is sharing: a downloaded torrent's own tracker URLs can carry a private
+    /// passkey, which must not end up on the clipboard.
+    /// </summary>
+    public string? GetMagnetLink(string infoHashHex)
+    {
+        var manager = Find(infoHashHex);
+        if (manager is null) return null;
+
+        var hashHex = manager.InfoHashes.V1OrV2.ToHex();
+        var magnet = SearchIndex.BuildMagnet(hashHex.ToLowerInvariant(), manager.Name);
+
+        bool seedOnly;
+        lock (_seedOnlyInfoHashes) seedOnly = _seedOnlyInfoHashes.Contains(hashHex);
+        if (!seedOnly) return magnet;
+
+        return magnet + string.Concat(GetTrackerUrls(hashHex).Select(url => $"&tr={Uri.EscapeDataString(url)}"));
     }
 
     public async ValueTask DisposeAsync()

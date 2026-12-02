@@ -2,6 +2,23 @@ namespace P2PShare.Core.Search;
 
 public sealed record IndexedFile(string Path, long Length);
 
+/// <summary>
+/// What a result list is ordered by. <see cref="Default"/> ranks by seeders when there is a query and
+/// lists the most recently seen first when there isn't.
+/// </summary>
+public enum SearchSort
+{
+    Default,
+    Name,
+    Category,
+    Size,
+    Seeders,
+    Leechers,
+    Files,
+    Seen,
+    FirstSeen,
+}
+
 public sealed record SearchResult(
     string InfoHashHex,
     string Name,

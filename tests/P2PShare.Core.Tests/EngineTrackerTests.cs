@@ -143,6 +143,39 @@ public class EngineTrackerTests
         Assert.Empty(torrent.AnnounceUrls.SelectMany(tier => tier));
     }
 
+    // ---- copying a magnet link for a transfer ----------------------------------------------
+
+    [Fact]
+    public async Task The_magnet_link_of_a_share_includes_its_trackers()
+    {
+        using var dir = new TempDir();
+        await using var engine = NewEngine(dir, "a");
+        var shared = await engine.ShareAsync(MakeFile(dir), dir.File("made"), TwoTrackers);
+
+        var link = MagnetLink.Parse(engine.GetMagnetLink(shared.InfoHashHex)!);
+
+        Assert.Equal(shared.InfoHashHex, link.InfoHashes.V1OrV2.ToHex(), ignoreCase: true);
+        Assert.Equal("sample.bin", link.Name);
+        Assert.Equal(Normalised(TwoTrackers), Normalised(link.AnnounceUrls));
+    }
+
+    [Fact]
+    public async Task The_magnet_link_of_a_download_never_carries_tracker_urls()
+    {
+        // A downloaded torrent's tracker URL can contain the user's private passkey.
+        using var dir = new TempDir();
+        await using var engine = NewEngine(dir, "a");
+        var secret = Uri.EscapeDataString("http://tracker.example.org/SECRETPASSKEY/announce");
+        await engine.AddMagnetAsync($"magnet:?xt=urn:btih:{MagnetHash}&tr={secret}", null, TwoTrackers);
+
+        var link = engine.GetMagnetLink(MagnetHash)!;
+
+        Assert.StartsWith($"magnet:?xt=urn:btih:{MagnetHash.ToLowerInvariant()}&dn=", link, StringComparison.Ordinal);
+        Assert.DoesNotContain("&tr=", link, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRETPASSKEY", link, StringComparison.Ordinal);
+        Assert.Null(engine.GetMagnetLink(new string('9', 40)));
+    }
+
     // ---- through the service, i.e. what Settings actually controls -------------------------
 
     private static AppSettings OfflineSettings(TempDir dir)

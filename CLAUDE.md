@@ -63,6 +63,8 @@ and the UI tests on Windows.
     shares on startup.
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend only so far — see
   README's "Other platforms" section for how to add Android/WASM/iOS heads from the same code).
+  One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
+  calls in `UiHelpers.cs`.
 - `tests/P2PShare.Core.Tests/`, `tests/P2PShare.Desktop.Tests/` — xunit.v3.
 
 ### Why a second, hand-rolled DHT implementation instead of just using MonoTorrent's?
@@ -86,6 +88,11 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - A new database column goes in both `CREATE TABLE` and `AddMissingColumns`; `ReadResult` depends on
   the column order in `SelectColumns`.
 - Hold `Settings.SyncRoot` while reading or changing the settings lists.
+- **Keep the UI thread off the database.** The index reaches hundreds of megabytes. `SearchTab` runs
+  queries in a task and picks the result up on a UI timer; `TotalIndexed()` is a cached count.
+- A magnet link copied for a *download* must not include trackers: a private tracker's address holds
+  the user's passkey.
+- Hand the shell folders only (`Shell.OpenFolder`), never a file path built from torrent contents.
 
 ## Non-obvious gotchas found the hard way
 
@@ -120,6 +127,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   `ListViewSync.Repopulate`: a plain clear-and-refill drops the selection before a button can use it.
 - The Settings tab is nearly full at the default window size; check that "Save Settings" is still
   visible after adding anything.
+- The headless renderer used by the tests keeps showing what it first drew: a later change to a
+  `Label` or `TextBox`, or a tab chosen from code, doesn't appear in the PNG. Assert on properties,
+  and judge appearance in the real window.
 - The framework is genuinely beta (NuGet `Majorsilence.Forms` 26.11.18 at time of writing). If a
   control behaves oddly, don't assume it's your code first — reflect on the installed assembly
   (`typeof(Majorsilence.Forms.Whatever).Assembly.GetExportedTypes()` / `GetMethods()`) to check the
@@ -152,9 +162,26 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 
 - **The index grows without limit** — nothing is ever pruned. After two days: about 66,000 rows and
   280 MB. `P2PShareService` also keeps every indexed hash in memory.
-- **The Search tab slows down as the index grows.** It re-queries on the UI thread every 4 seconds,
-  and `last_seen_utc` has no database index; at that size the empty-search query alone took about
-  half a second.
+  **Backlog: add pruning.** Open points when it is built:
+  - Settings for a maximum size or row count and a maximum age (by `last_seen_utc`, which has an
+    index); a "Prune now" button and a count of what was removed on the Network tab.
+  - Never prune a hash that is a download or a share.
+  - Deleting a row already keeps the FTS table right (the `torrents_ad` trigger), but `_count` in
+    `SearchIndex` only goes up, and `P2PShareService._indexed` is filled once at start. Both must
+    follow a prune, or `Indexed: N` is wrong and a pruned hash can never be looked up again.
+  - A pruned hash that the crawler samples again will just be looked up and re-added unless the
+    pruner remembers it (for example by leaving it in `_attempted` longer); decide that on purpose.
+  - Run it off the UI thread in small batches; the file only shrinks after a `VACUUM`, so say so in
+    the UI instead of promising freed disk space.
+- **Lookups, not discovery, limit how fast the index grows.** In a five-minute measurement the
+  crawler found about 16 new hashes a second but ran about 1.5 lookups a second (32 workers, 25 s
+  timeout, roughly one in six succeeding). The 1,000-slot queue stayed full, so most hashes were
+  never looked up - and ones dropped from it are still marked "already tried" for 6 hours. A two-day
+  run settled at about 1,300 indexed an hour.
+- Sorting by a column other than the default reads the whole table (about 0.3 s at 66,000 rows, off
+  the UI thread).
+- Not yet checked by eye in the real window: header-click sorting, the Yes/No box on Remove, the tab
+  highlight after Ctrl+F, the restored window size. They are covered only by headless tests, if at all.
 - **Seeder counts go stale in a large index.** One batch of 70 every 15 seconds means a full pass
   over 66,000 rows takes about four hours, far longer than the 30-minute refresh age.
 - Search covers torrent names only, not the file names inside a torrent.

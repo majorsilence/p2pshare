@@ -40,6 +40,9 @@ public sealed class SearchIndex : IDisposable
     private readonly SqliteConnection _connection;
     private readonly bool _ftsAvailable;
 
+    // Kept in memory so the UI can show the total every second without waiting behind a slow query.
+    private int _count;
+
     public SearchIndex(string databasePath)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
@@ -66,6 +69,9 @@ public sealed class SearchIndex : IDisposable
                     leechers INTEGER,
                     scraped_utc TEXT
                 );
+
+                -- The default list is "most recently seen first"; without this it reads and sorts every row.
+                CREATE INDEX IF NOT EXISTS torrents_last_seen ON torrents(last_seen_utc);
                 """;
             cmd.ExecuteNonQuery();
         }
@@ -75,6 +81,12 @@ public sealed class SearchIndex : IDisposable
 
         AddMissingColumns(("category", "TEXT"), ("seeders", "INTEGER"), ("leechers", "INTEGER"), ("scraped_utc", "TEXT"));
         CategoriseUncategorised();
+
+        using (var cmd = _connection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM torrents";
+            _count = Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+        }
     }
 
     /// <summary>Brings a database made by an earlier version up to the current columns.</summary>
@@ -191,6 +203,7 @@ public sealed class SearchIndex : IDisposable
 
         lock (_gate)
         {
+            bool isNew = GetUnlocked(hash) is null;
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO torrents (info_hash, name, total_size, file_count, files_json, magnet, first_seen_utc, last_seen_utc, seen_count, category)
@@ -213,6 +226,7 @@ public sealed class SearchIndex : IDisposable
             cmd.Parameters.AddWithValue("$magnet", BuildMagnet(hash, name));
             cmd.Parameters.AddWithValue("$now", nowIso);
             cmd.ExecuteNonQuery();
+            if (isNew) Interlocked.Increment(ref _count);
 
             return GetUnlocked(hash)
                 ?? throw new InvalidOperationException("Row missing immediately after upsert.");
@@ -330,11 +344,38 @@ public sealed class SearchIndex : IDisposable
     }
 
     /// <summary>
+    /// The files inside an indexed torrent (at most <see cref="MaxStoredFiles"/>), for display. Paths
+    /// come from strangers, so they are cleaned the same way names are.
+    /// </summary>
+    public IReadOnlyList<IndexedFile> GetFiles(string infoHashHex)
+    {
+        string? json;
+        lock (_gate)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "SELECT files_json FROM torrents WHERE info_hash = $hash";
+            cmd.Parameters.AddWithValue("$hash", infoHashHex.ToLowerInvariant());
+            json = cmd.ExecuteScalar() as string;
+        }
+        if (json is null) return Array.Empty<IndexedFile>();
+
+        try
+        {
+            return (JsonSerializer.Deserialize<List<IndexedFile>>(json) ?? new())
+                .Select(f => new IndexedFile(SanitizeName(f.Path, fallback: "(unnamed)"), f.Length))
+                .ToList();
+        }
+        catch (JsonException) { return Array.Empty<IndexedFile>(); }
+    }
+
+    /// <summary>
     /// Matches names against <paramref name="query"/>, optionally restricted to one category or with
-    /// adult results left out. An empty query lists the most recently seen torrents.
+    /// adult results left out. An empty query lists the whole index. <paramref name="sort"/> orders
+    /// every match before <paramref name="limit"/> is applied, not just the rows returned.
     /// </summary>
     public IReadOnlyList<SearchResult> Search(
-        string query, int limit = 200, ContentCategory? category = null, bool excludeAdult = false)
+        string query, int limit = 200, ContentCategory? category = null, bool excludeAdult = false,
+        SearchSort sort = SearchSort.Default, bool descending = true)
     {
         // Filter clauses are fixed text; the values are bound as parameters.
         var filter = "";
@@ -348,7 +389,9 @@ public sealed class SearchIndex : IDisposable
         }
 
         if (string.IsNullOrWhiteSpace(query))
-            return Query($"SELECT {SelectColumns} FROM torrents t WHERE 1 = 1{filter} ORDER BY t.last_seen_utc DESC LIMIT $limit", Bind);
+            return Query($"SELECT {SelectColumns} FROM torrents t WHERE 1 = 1{filter} ORDER BY {Order(sort, descending, "t.last_seen_utc DESC")} LIMIT $limit", Bind);
+
+        var order = Order(sort, descending, Ranking);
 
         if (_ftsAvailable)
         {
@@ -357,7 +400,7 @@ public sealed class SearchIndex : IDisposable
                 SELECT {SelectColumns}
                 FROM torrents_fts f JOIN torrents t ON t.id = f.rowid
                 WHERE torrents_fts MATCH $query{filter}
-                ORDER BY {Ranking}
+                ORDER BY {order}
                 LIMIT $limit
                 """,
                 cmd =>
@@ -369,13 +412,35 @@ public sealed class SearchIndex : IDisposable
 
         return Query($"""
             SELECT {SelectColumns}
-            FROM torrents t WHERE t.name LIKE $pattern ESCAPE '\'{filter} ORDER BY {Ranking} LIMIT $limit
+            FROM torrents t WHERE t.name LIKE $pattern ESCAPE '\'{filter} ORDER BY {order} LIMIT $limit
             """,
             cmd =>
             {
                 cmd.Parameters.AddWithValue("$pattern", $"%{EscapeLike(query.Trim())}%");
                 Bind(cmd);
             });
+    }
+
+    // ORDER BY text can't be a bound parameter, so it is only ever built from these fixed strings.
+    private static string Order(SearchSort sort, bool descending, string fallback)
+    {
+        var column = sort switch
+        {
+            SearchSort.Name => "t.name COLLATE NOCASE",
+            SearchSort.Category => "t.category",
+            SearchSort.Size => "t.total_size",
+            SearchSort.Seeders => "t.seeders",
+            SearchSort.Leechers => "t.leechers",
+            SearchSort.Files => "t.file_count",
+            SearchSort.Seen => "t.seen_count",
+            SearchSort.FirstSeen => "t.first_seen_utc",
+            _ => null,
+        };
+        if (column is null) return fallback;
+
+        // Counts nobody has checked yet go last whichever way round the list is.
+        var uncheckedLast = sort is SearchSort.Seeders or SearchSort.Leechers ? $"{column} IS NULL, " : "";
+        return $"{uncheckedLast}{column} {(descending ? "DESC" : "ASC")}, t.last_seen_utc DESC";
     }
 
     private static string EscapeLike(string text) =>
@@ -428,15 +493,7 @@ public sealed class SearchIndex : IDisposable
     private static DateTime ParseUtc(string iso) =>
         DateTime.Parse(iso, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
 
-    public int TotalIndexed()
-    {
-        lock (_gate)
-        {
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = "SELECT COUNT(*) FROM torrents";
-            return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
-        }
-    }
+    public int TotalIndexed() => Volatile.Read(ref _count);
 
     /// <summary>
     /// Strips control characters and bidirectional-override marks (a hostile name could otherwise

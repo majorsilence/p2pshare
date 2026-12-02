@@ -27,5 +27,10 @@ public sealed class PromptDialog : Form
         Controls.Add(_input);
         Controls.Add(ok);
         Controls.Add(cancel);
+
+        // Enter and Esc do what the two buttons do.
+        AcceptButton = ok;
+        CancelButton = cancel;
+        Shown += (_, _) => _input.Focus();
     }
 }

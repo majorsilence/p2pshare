@@ -13,28 +13,45 @@ public sealed class MainForm : Form
     private readonly ToolStripStatusLabel _speedLabel;
     private readonly ToolStripStatusLabel _indexLabel;
     private readonly Timer _statusTimer;
+    private readonly TabControl _tabs;
+    private readonly SearchTab _searchTab;
 
     public MainForm(P2PShareService service)
     {
         _service = service;
+        var ui = service.Settings.Ui;
 
         Text = "P2PShare - DHT File Sharing";
-        ClientSize = new System.Drawing.Size(1000, 680);
+        // Clamped because a hand-edited settings.json can say anything.
+        ClientSize = new System.Drawing.Size(Math.Clamp(ui.WindowWidth, 820, 4000), Math.Clamp(ui.WindowHeight, 520, 2400));
         MinimumSize = new System.Drawing.Size(820, 520);
         StartPosition = FormStartPosition.CenterScreen;
+        if (ui.Maximized) WindowState = FormWindowState.Maximized;
         BackColor = Theme.WindowBackground;
         Font = new Font("Tahoma", 9f, bold: false, italic: false);
 
         // This backend docks children in the order they're added, so the Dock.Fill control must
         // be added first - otherwise it claims the whole client area before the top/bottom bars
         // reserve their space, and the tab strip ends up painted underneath the menu.
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(MakeTabPage("Search", new SearchTab(service)));
-        tabs.TabPages.Add(MakeTabPage("Downloads", new DownloadsTab(service)));
-        tabs.TabPages.Add(MakeTabPage("Library", new LibraryTab(service)));
-        tabs.TabPages.Add(MakeTabPage("Network", new NetworkTab(service)));
-        tabs.TabPages.Add(MakeTabPage("Settings", new SettingsTab(service)));
-        Controls.Add(tabs);
+        _tabs = new TabControl { Dock = DockStyle.Fill };
+        _searchTab = new SearchTab(service);
+        _tabs.TabPages.Add(MakeTabPage("Search", _searchTab));
+        _tabs.TabPages.Add(MakeTabPage("Downloads", new DownloadsTab(service)));
+        _tabs.TabPages.Add(MakeTabPage("Library", new LibraryTab(service)));
+        _tabs.TabPages.Add(MakeTabPage("Network", new NetworkTab(service)));
+        _tabs.TabPages.Add(MakeTabPage("Settings", new SettingsTab(service)));
+        Controls.Add(_tabs);
+        _tabs.SelectedIndex = Math.Clamp(ui.SelectedTab, 0, _tabs.TabPages.Count - 1);
+
+        // Ctrl+F reaches the search box from anywhere.
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (!e.Control || e.KeyCode != Keys.F) return;
+            _tabs.SelectedIndex = 0;
+            _searchTab.FocusQuery();
+            e.Handled = true;
+        };
 
         var statusStrip = new StatusStrip();
         _nodesLabel = new ToolStripStatusLabel("DHT nodes: 0");
@@ -117,11 +134,37 @@ public sealed class MainForm : Form
     {
         _nodesLabel.Text = $"DHT nodes: {_service.Crawler.NodeCount}";
         _speedLabel.Text = $"↓ {P2PShareService.FormatSize(_service.Engine.TotalDownloadRateBps)}/s   ↑ {P2PShareService.FormatSize(_service.Engine.TotalUploadRateBps)}/s";
-        _indexLabel.Text = $"Indexed: {_service.Index.TotalIndexed()}";
+        _indexLabel.Text = $"Indexed: {_service.Index.TotalIndexed():N0}";
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
         _statusTimer.Stop();
+        SaveUiState();
+    }
+
+    /// <summary>Remembers the window and tab for next time (the search tab records its own view).</summary>
+    internal void SaveUiState()
+    {
+        try
+        {
+            lock (_service.Settings.SyncRoot)
+            {
+                var ui = _service.Settings.Ui;
+                ui.Maximized = WindowState == FormWindowState.Maximized;
+                // A maximized or minimized size isn't the one to restore to.
+                if (WindowState == FormWindowState.Normal)
+                {
+                    ui.WindowWidth = ClientSize.Width;
+                    ui.WindowHeight = ClientSize.Height;
+                }
+                ui.SelectedTab = _tabs.SelectedIndex;
+            }
+            _service.Settings.Save();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Losing the window position must not stop the app from closing.
+        }
     }
 }

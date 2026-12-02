@@ -22,6 +22,7 @@ public sealed class NetworkTab : UserControl
     private readonly TextBox _log;
     private readonly Queue<string> _logLines = new();
     private readonly Timer _refreshTimer;
+    private readonly DateTime _openedUtc = DateTime.UtcNow; // the tab is built at start-up
 
     public NetworkTab(P2PShareService service)
     {
@@ -80,7 +81,15 @@ public sealed class NetworkTab : UserControl
     }
 
     private static Label MakeStatLabel(string text, int left, int top) =>
-        new() { Left = left, Top = top, Width = 500, Text = text };
+        new() { Left = left, Top = top, Width = 780, Text = text };
+
+    /// <summary>The lookup counters, with the success rate and, once it means something, the hourly pace.</summary>
+    internal static string DescribeLookups(long tried, long found, int waiting, TimeSpan running)
+    {
+        var rate = tried > 0 ? $" ({found * 100.0 / tried:0}%)" : "";
+        var pace = running >= TimeSpan.FromMinutes(5) ? $" - about {found / running.TotalHours:N0} an hour" : "";
+        return $"Metadata lookups: {tried:N0} tried, {found:N0} resolved{rate}, {waiting:N0} waiting{pace}";
+    }
 
     // Entries arrive on background threads, and some (the replayed history) before this control's
     // window exists, so they are only queued here. The refresh timer, which runs on the UI thread,
@@ -120,7 +129,8 @@ public sealed class NetworkTab : UserControl
             : "Crawler: not running (see the activity log below)";
         _queriesLabel.Text = $"DHT queries observed: {_service.Crawler.QueriesObserved}";
         _uniqueHashesLabel.Text = $"Unique info-hashes observed: {_service.Crawler.UniqueInfoHashesObserved}";
-        _lookupsLabel.Text = $"Metadata lookups: {_service.LookupsAttempted} tried, {_service.LookupsResolved} resolved, {_service.LookupsQueued} waiting";
+        _lookupsLabel.Text = DescribeLookups(
+            _service.LookupsAttempted, _service.LookupsResolved, _service.LookupsQueued, DateTime.UtcNow - _openedUtc);
         _samplingLabel.Text =
             $"Sampling nodes for info-hashes: {_service.Crawler.SampleQueriesSent} asked, " +
             $"{_service.Crawler.SampleReplies} answered, {_service.Crawler.SampledInfoHashes} received";
