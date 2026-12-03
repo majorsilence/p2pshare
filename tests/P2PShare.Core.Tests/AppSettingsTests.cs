@@ -90,6 +90,11 @@ public class AppSettingsTests
         Assert.Equal(5555, settings.ListenPort);
         Assert.Equal(new[] { @"D:\stuff" }, settings.SharedPaths);
         Assert.Empty(settings.Downloads);
+        // ...and the lookup settings it never had take their defaults.
+        Assert.Equal(AppSettings.DefaultLookupWorkers, settings.LookupWorkers);
+        Assert.Equal(AppSettings.DefaultLookupTimeoutSeconds, settings.LookupTimeoutSeconds);
+        Assert.Equal(AppSettings.DefaultMaxHalfOpenConnections, settings.MaxHalfOpenConnections);
+        Assert.Equal(AppSettings.DefaultMaxConnections, settings.MaxConnections);
     }
 
     [Fact]

@@ -19,6 +19,18 @@ public class ExpiringSetTests
     }
 
     [Fact]
+    public void A_removed_key_can_be_added_again_straight_away()
+    {
+        var set = new ExpiringSet(10, TimeSpan.FromHours(1));
+        set.TryAdd("abc");
+
+        set.Remove("ABC");
+        set.Remove("never-added"); // removing what isn't there is fine
+
+        Assert.True(set.TryAdd("abc"));
+    }
+
+    [Fact]
     public void Keys_are_case_insensitive()
     {
         var set = new ExpiringSet(10, TimeSpan.FromHours(1));

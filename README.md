@@ -34,10 +34,10 @@ none. Instead:
 2. For each newly seen info-hash, **`P2PShare.Core/Engine/TorrentEngine.cs`** asks MonoTorrent to
    resolve its real metadata (name, file list, size) over the ordinary BitTorrent wire protocol
    (BEP 9 `ut_metadata`), using whatever peers MonoTorrent's own DHT lookup (and the trackers, see
-   below) finds for that hash. Up to 32 lookups run at once, and the engine's connection limits are
-   raised to match; with the defaults they queue behind each other and mostly time out. Many hashes
-   still time out - that just means nothing is reachable for that swarm. In a three-minute test on a
-   home connection about three in ten lookups resolved.
+   below) finds for that hash. Up to 48 lookups run at once, each given up on after 12 seconds, and
+   the engine's connection limits are raised to match; with the defaults they queue behind each other
+   and mostly time out. Most hashes still time out - that just means nothing is reachable for that
+   swarm; about one lookup in ten resolves (see "How fast the index grows").
 3. Anything resolved is written to a local SQLite database with an FTS5 full-text index
    (**`P2PShare.Core/Search/SearchIndex.cs`**). The Search tab queries this database. Nothing about
    a search ever leaves your machine.
@@ -60,6 +60,47 @@ stored or shown.
 The index is a SQLite file, `search.db`, in the app's data folder. It persists between runs, and a
 hash that is already in it is not looked up again. A database from an earlier version is upgraded
 when it is opened.
+
+### How fast the index grows
+
+The crawler hears of about 70,000 info-hashes an hour but can resolve only a few thousand, so the
+lookup queue is always full and the lookups are the bottleneck. Measured on a home connection behind
+a double NAT, with a throwaway copy of the engine and a temporary data folder (single runs, so treat
+differences under about 30% as noise):
+
+| Lookups at once / timeout / connecting at once | Indexed per hour | Peak process memory |
+| --- | --- | --- |
+| 32 / 25 s / 64 (the old settings) | 720 (30 minutes); 640-850 (8 minutes) | 77 MB |
+| 64 / 12 s / 64 | 1,600 | 126 MB |
+| **48 / 12 s / 96 (now)** | **1,630** (30 minutes); 1,790 (8 minutes) | 255-281 MB |
+| 64 / 12 s / 128 | 2,200 (30 minutes, twice: 2,194 and 2,160) | 134-442 MB |
+| 64 / 12 s / 256 | 2,800 | 402 MB |
+| 128 / 12 s / 256 | 2,600-4,500 | 444-551 MB |
+
+What the measurements showed:
+
+- A lookup that resolves does so fast (median 3 s, 90% within 8 s; none took more than 12 s), while
+  every failure runs to the full timeout. So a long timeout mostly keeps workers waiting, and cutting
+  it from 25 s to 12 s about doubled the number of tries for the cost of a few late successes.
+- The number of connections being opened at once is the next limit, and MonoTorrent's default of 8 is
+  far below it. At the default of 96 the router saw at most about 100 half-open and 117 total TCP
+  connections, and never more than 13 established ones; at 128, about 130 and 150. CPU stayed around
+  1%.
+- About one lookup in ten resolves (one in seven with the old settings), so more tries is what speeds
+  up growth.
+- Memory is the cost: the process grew to 255-281 MB at the default, from 77 MB (the tracked heap
+  itself stays at 35-180 MB; the rest is buffers and sockets the engine holds on to).
+- Faster settings exist but are not the default, because of the spin described under the limitations
+  below: with 128 lookups at once the torrent engine twice stopped responding after about six
+  minutes (one thread at 100% of a core, memory climbing, shutdown never finishing), and 64 / 12 s /
+  128 did the same in one of two 30-minute runs. The default ran 30 minutes without it. More than 64
+  lookups at once is not accepted.
+
+These are options in `settings.json` (not on the Settings tab) and apply at the next start:
+`LookupWorkers` (1-64), `LookupTimeoutSeconds` (5-120), `MaxHalfOpenConnections` and
+`MaxConnections`. They are the engine's limits, so downloads share them. If your router struggles
+with the connection count, lower `MaxHalfOpenConnections` first; the old behaviour is 32, 25, 64, and
+64, 12, 128 is the fast end (about three times the old rate, with the spin risk).
 
 ### Seeder counts
 
@@ -92,7 +133,8 @@ the `.torrent` file of anything you share.
 
 By default a few of them (each lookup asks at most four, chosen at random) are also asked for peers
 when a search lookup needs a torrent's metadata, which finds more of them than the DHT alone. With
-many lookups running at once that adds up to a few announces a second spread over the list, and a
+many lookups running at once that adds up to about fifteen announces a second spread over the list
+(a few per tracker per second), and a
 lookup contacts the tracker by itself, so the tracker sees your address for torrents you never chose
 to download; untick the option on the Settings tab if you would rather not.
 
@@ -181,6 +223,13 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 - **Metadata hit-rate.** Resolution relies on MonoTorrent finding peers for each hash. The
   `announce_peer` observation already carries the announcing peer's address and port, which could be
   handed to the engine as a direct hint (as magnetico does) - this would resolve far more torrents.
+- **Intermittent DHT-thread spin under heavy lookups.** At 64-128 lookups at once, some runs (4 of
+  about 20; none in the 30-minute run at the default 48) ended up with one thread at 100% of a core and memory several times higher than normal.
+  Lookups kept working through it, but the engine then needed its 8-second shutdown limit. A stack
+  dump of the spinning thread shows it is MonoTorrent's own DHT message-loop thread, stuck in one long
+  chain of `GetPeersTask` / `SendQueryAsync` continuations, so it looks like that single thread being
+  saturated by the many concurrent peer searches rather than anything in this app. Lower
+  `LookupWorkers` (see "How fast the index grows") if you see it.
 - **Shares are re-hashed at every start.** A resumed share rebuilds its `.torrent` from the files;
   large libraries should reuse the cached one when sizes and timestamps still match.
 - **Search covers torrent names only**, not the file names inside a torrent.

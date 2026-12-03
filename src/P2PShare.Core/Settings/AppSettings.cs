@@ -63,6 +63,40 @@ public sealed class AppSettings
 
     public UiState Ui { get; set; } = new();
 
+    // Search-index lookups: how hard the app works to resolve the info-hashes the crawler finds.
+    // Not on the Settings tab; edit settings.json. They apply at the next start, and out-of-range
+    // values are clamped (see P2PShareService), so a bad hand edit can't wedge the app.
+
+    /// <summary>Metadata lookups running at once.</summary>
+    public int LookupWorkers { get; set; } = DefaultLookupWorkers;
+
+    /// <summary>How long one lookup may take before it is given up on.</summary>
+    public int LookupTimeoutSeconds { get; set; } = DefaultLookupTimeoutSeconds;
+
+    /// <summary>
+    /// Connections the engine may be opening at once, and open in total. They are the engine's
+    /// limits, so downloads share them with the lookups; the lookups are what needs them raised.
+    /// </summary>
+    public int MaxHalfOpenConnections { get; set; } = DefaultMaxHalfOpenConnections;
+    public int MaxConnections { get; set; } = DefaultMaxConnections;
+
+    // Measured on a home connection (README, "How fast the index grows"): successful lookups
+    // mostly finish within a few seconds, so a short timeout frees workers for more tries, and the
+    // half-open limit is what caps how many tries can be under way. This is about 2.3 times the
+    // old 32 / 25 s / 64 with a modest number of connections and no spin in a 30-minute run;
+    // 64 / 12 s / 128 is faster still (about 3 times) but spun once in two 30-minute runs.
+    public const int DefaultLookupWorkers = 48;
+    public const int DefaultLookupTimeoutSeconds = 12;
+    public const int DefaultMaxHalfOpenConnections = 96;
+    public const int DefaultMaxConnections = 400;
+
+    /// <summary>
+    /// More workers than this is not accepted: with 128 lookups at once MonoTorrent's single DHT
+    /// thread twice went to 100% of a core after about six minutes (memory climbing, shutdown never
+    /// finishing), and it did so once with 64 as well. Fewer is safer; see the README.
+    /// </summary>
+    public const int MaxLookupWorkers = 64;
+
     /// <summary>
     /// Held while the lists above are mutated or serialized, so a background thread adding a
     /// download can't corrupt a save that the UI thread triggers at the same moment.

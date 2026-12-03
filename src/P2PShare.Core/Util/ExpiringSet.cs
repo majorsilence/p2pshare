@@ -47,6 +47,15 @@ public sealed class ExpiringSet
         }
     }
 
+    /// <summary>
+    /// Forgets <paramref name="key"/>, so the next <see cref="TryAdd"/> for it succeeds. For when
+    /// the work it stood for was dropped before it was ever tried.
+    /// </summary>
+    public void Remove(string key)
+    {
+        lock (_lock) _entries.Remove(key);
+    }
+
     private void Evict(DateTime now)
     {
         // Drop everything that has already expired first; only if that is not enough shed the

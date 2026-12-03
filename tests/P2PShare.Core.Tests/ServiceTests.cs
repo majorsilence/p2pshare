@@ -266,6 +266,46 @@ public class ServiceTests
     }
 
     [Fact]
+    public async Task A_hash_shed_from_a_full_queue_is_queued_again_when_it_is_seen_again()
+    {
+        using var dir = new TempDir();
+        await using var service = NewService(OfflineSettings(dir)); // never started: nothing drains the queue
+        var from = new IPEndPoint(IPAddress.Loopback, 6881);
+        string Hash(int i) => i.ToString("x40");
+        void Observe(int i) => service.OnInfoHashObserved(new P2PShare.Core.Dht.InfoHashObservation(
+            new P2PShare.Core.Dht.NodeId(Convert.FromHexString(Hash(i))), P2PShare.Core.Dht.ObservationKind.Sample, from, null));
+
+        // One more distinct hash than the queue holds: the oldest, hash 0, is shed before any lookup.
+        for (int i = 0; i <= P2PShareService.ResolutionQueueCapacity; i++) Observe(i);
+        Assert.Equal(P2PShareService.ResolutionQueueCapacity, service.LookupsQueued);
+
+        // Seen again (and hash 5, which is still queued, too).
+        Observe(0);
+        Observe(5);
+
+        var queued = new List<string>();
+        while (service.ResolutionQueue.TryRead(out var hash)) queued.Add(hash);
+        Assert.Contains(Hash(0), queued);                     // it was never tried, so it gets its chance
+        Assert.Single(queued, h => h == Hash(5));             // one still waiting is not queued twice
+        Assert.Equal(queued.Count, queued.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task Out_of_range_lookup_settings_are_tolerated()
+    {
+        using var dir = new TempDir();
+        var settings = OfflineSettings(dir);
+        settings.LookupWorkers = -3;
+        settings.LookupTimeoutSeconds = 0;
+        settings.MaxConnections = 1;
+        settings.MaxHalfOpenConnections = 100_000;
+
+        await using var service = NewService(settings);
+
+        await service.StartAsync(); // must not throw
+    }
+
+    [Fact]
     public async Task A_throwing_activity_subscriber_cannot_break_the_pipeline()
     {
         using var dir = new TempDir();

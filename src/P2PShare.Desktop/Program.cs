@@ -19,7 +19,9 @@ internal static class Program
         }
         finally
         {
-            service.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            // Best effort: closing the window must never hang on the network stack.
+            try { service.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(30)); }
+            catch (AggregateException) { }
         }
     }
 }

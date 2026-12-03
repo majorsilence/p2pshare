@@ -57,10 +57,14 @@ and the UI tests on Windows.
   - `Search/SearchIndex.cs` — SQLite + FTS5 (falls back to `LIKE` if FTS5 isn't compiled into the
     SQLitePCLRaw provider in use) local index. `Search/ContentClassifier.cs` — guesses a category.
   - `Settings/AppSettings.cs` — JSON settings, saved atomically; remembers downloads and shares.
+    `LookupWorkers`, `LookupTimeoutSeconds`, `MaxHalfOpenConnections` and `MaxConnections` set how
+    hard the background lookups work (defaults 48 / 12 s / 96 / 400; JSON only, not on the Settings
+    tab; clamped in `P2PShareService`, workers to 64).
   - `Util/ExpiringSet.cs` — size-capped, time-limited "already tried" set.
   - `P2PShareService.cs` — the only class the UI talks to. Wires crawler → bounded-channel resolver
     worker pool → search index, runs the scrape loop and port mapper, and restores downloads and
-    shares on startup.
+    shares on startup. A hash shed from the full queue (DropOldest) is removed from `_attempted`
+    again via the channel's `itemDropped` callback, so it is queued anew when seen again.
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend only so far — see
   README's "Other platforms" section for how to add Android/WASM/iOS heads from the same code).
   One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
@@ -102,7 +106,27 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   hung shutdown and pinned lookup workers. Keep the `WaitAsync` + abandon pattern in
   `TryFetchMetadataAsync`.
 - The default connection limits (8 half-open, 150 total) make parallel lookups queue behind each
-  other and mostly time out; `TorrentEngine` raises them.
+  other and mostly time out; `TorrentEngine` raises them (now 96 half-open, 400 total, from the
+  settings). The half-open limit is the one that binds; `MaximumConnections` never did (at most ~15
+  connections were established at once). They are engine-wide, so downloads share them.
+- **Throughput is `workers ÷ time per lookup`.** A lookup that resolves takes ~3 s (90% under 8 s);
+  every failure runs to the full timeout, so a 25 s timeout mostly parks workers. 48 workers with a
+  12 s timeout and 96 half-open took the index from ~720 to ~1,630 per hour; 64 / 12 s / 128 gave
+  ~2,200 but spun once in two 30-minute runs (README, "How fast the index grows"). Re-measure with
+  a throwaway console harness and a temporary `P2PSHARE_HOME` (never the real data folder), 8+
+  minutes per setting, discarding the first two; single runs vary ±30%.
+- **Intermittent DHT-thread spin.** With 128 lookups at once the engine twice went to 100% of one core
+  with memory climbing and `Dispose()` never returning; 4 of ~20 runs at 64-128 spun in all (one at 64,
+  about 12 minutes into a 30-minute run; lookups kept working), none at 48 (one 30-minute run).
+  Runs that spin have much higher memory (400-550 MB against ~100 MB) from early on. A ClrMD stack of the spinning thread (the process was
+  attached from a second one, ClrMD 3.1 from the local NuGet cache) showed MonoTorrent's own DHT
+  message-loop thread (`MainLoop.Loop` → `MessageLoop.ReceiveMessage` → `DhtEngine.SendQueryAsync` →
+  `GetPeersTask.ExecuteAsync` → `SendQueryAsync` → `ObjectEqualityComparer.Equals`) inside one long
+  synchronous continuation chain: the single DHT thread is saturated by the iterative `get_peers`
+  tasks the concurrent lookups start. It is inside MonoTorrent 3.0.2, not our code; lowering the
+  concurrency is the only mitigation found. `AppSettings.MaxLookupWorkers` caps workers at 64, and
+  `TorrentEngine.DisposeAsync` and `Program.cs` bound the shutdown (8 s for the engine, 30 s for the
+  host) so a spinning engine can't keep the window's process alive.
 - It won't unregister a manager that is still running, throws on adding the same torrent twice, and
   `StopAllAsync` can throw while a torrent is still starting or hashing.
 
@@ -144,6 +168,8 @@ Seen working on Windows, on a home connection behind a double NAT (so the crawle
 reachable from outside):
 
 - Bootstrap, BEP 51 sampling and metadata lookups: a two-day run indexed about 66,000 torrents.
+  With the current defaults (48 lookups, 12 s timeout, 96 half-open) a 30-minute run indexed about
+  1,630 an hour, against about 720 with the previous 32 / 25 s / 64.
 - UDP tracker scrapes from the built-in list.
 - Passive `get_peers`/`announce_peer` observation only as a trickle (a couple of dozen entries had a
   "Seen" count above 1). How it behaves with a reachable port is untested.
@@ -189,7 +215,13 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   torrents.
 - Shares are re-hashed at every start.
 - Categories are a heuristic tuned on a small sample; "Hide adult" is not a safety filter.
-- The shutdown-hang fix has no automated test.
+- The shutdown-hang fix and the bounded engine shutdown have no automated test.
+- **The lookup settings (workers, timeout, connection limits) are not on the Settings tab**, and the
+  DHT-thread spin described under MonoTorrent above has no fix (a newer MonoTorrent might; 3.0.2 is
+  the version in use).
+- Lookups ask up to four trackers each, so at ~4 lookups a second the six built-in trackers see about
+  three announces a second apiece (it was about one). Consider fewer trackers per lookup if that is a
+  concern.
 - Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
   `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
 - **Backlog: headless mode, and a client that connects to it.** Run the engine without a window, as a

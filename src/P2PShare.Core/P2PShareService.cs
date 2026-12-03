@@ -20,9 +20,8 @@ public sealed record ActivityEntry(DateTime TimeLocal, string Message);
 /// </summary>
 public sealed class P2PShareService : IAsyncDisposable
 {
-    private const int ResolverWorkerCount = 32;
     private const int AttemptedCapacity = 200_000;
-    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(25);
+    internal const int ResolutionQueueCapacity = 1000;
     private static readonly TimeSpan WorkerShutdownGrace = TimeSpan.FromSeconds(5);
 
     // Seeder counts: one batch per round, per tracker. Deliberately unhurried - these are free
@@ -38,9 +37,13 @@ public sealed class P2PShareService : IAsyncDisposable
     private static readonly TimeSpan RetryAfter = TimeSpan.FromHours(6);
     private static readonly TimeSpan SightingFlushInterval = TimeSpan.FromSeconds(5);
 
-    private readonly Channel<string> _resolutionQueue = Channel.CreateBounded<string>(
-        new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.DropOldest });
+    // The crawler finds hashes faster than lookups can run, so the queue is usually full and sheds
+    // its oldest entries. A shed hash was never tried, so it is forgotten again (not left marked
+    // as tried for the next six hours) and can be queued the next time it is seen.
+    private readonly Channel<string> _resolutionQueue;
     private readonly ExpiringSet _attempted = new(AttemptedCapacity, RetryAfter);
+    private readonly int _lookupWorkers;
+    private readonly TimeSpan _lookupTimeout;
 
     // Hashes already in the search index, so re-observing one only bumps its popularity counter
     // (batched below) instead of costing another metadata fetch.
@@ -67,6 +70,15 @@ public sealed class P2PShareService : IAsyncDisposable
     public long LookupsAttempted => Interlocked.Read(ref _lookupsAttempted);
     public long LookupsResolved => Interlocked.Read(ref _lookupsResolved);
     public int LookupsQueued => _resolutionQueue.Reader.Count;
+
+    /// <summary>The hashes waiting for a lookup; tests drain it, since no worker runs before <see cref="StartAsync"/>.</summary>
+    internal ChannelReader<string> ResolutionQueue => _resolutionQueue.Reader;
+
+    /// <summary>
+    /// Raised when a lookup ends, with how long it took and whether it found the metadata. For
+    /// measuring and for tests; runs on the worker thread, so it must be quick.
+    /// </summary>
+    internal event Action<TimeSpan, bool>? LookupFinished;
 
     /// <summary>Raised from background threads; UI code must marshal to its own thread.</summary>
     public event Action<SearchResult>? TorrentIndexed;
@@ -120,6 +132,16 @@ public sealed class P2PShareService : IAsyncDisposable
         _enableNetwork = enableNetwork;
         Directory.CreateDirectory(settings.AppDataDirectory);
 
+        _resolutionQueue = Channel.CreateBounded<string>(
+            new BoundedChannelOptions(ResolutionQueueCapacity) { FullMode = BoundedChannelFullMode.DropOldest },
+            _attempted.Remove);
+
+        // A hand-edited settings.json can hold anything; keep it to values the app can live with.
+        _lookupWorkers = Math.Clamp(settings.LookupWorkers, 1, AppSettings.MaxLookupWorkers);
+        _lookupTimeout = TimeSpan.FromSeconds(Math.Clamp(settings.LookupTimeoutSeconds, 5, 120));
+        var maxConnections = Math.Clamp(settings.MaxConnections, 50, 5000);
+        var maxHalfOpen = Math.Clamp(settings.MaxHalfOpenConnections, 8, maxConnections);
+
         Engine = new TorrentEngine(new EngineOptions(
             settings.DownloadsDirectory,
             Path.Combine(settings.AppDataDirectory, "cache"),
@@ -127,7 +149,9 @@ public sealed class P2PShareService : IAsyncDisposable
             settings.DhtPort,
             settings.MaxDownloadKBps * 1024,
             settings.MaxUploadKBps * 1024,
-            EnableNetworkDiscovery: enableNetwork));
+            EnableNetworkDiscovery: enableNetwork,
+            MaximumHalfOpenConnections: maxHalfOpen,
+            MaximumConnections: maxConnections));
 
         Index = new SearchIndex(Path.Combine(settings.AppDataDirectory, "search.db"));
         foreach (var hash in Index.AllInfoHashes()) _indexed.Add(hash);
@@ -161,7 +185,7 @@ public sealed class P2PShareService : IAsyncDisposable
     {
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
-        for (int i = 0; i < ResolverWorkerCount; i++)
+        for (int i = 0; i < _lookupWorkers; i++)
             _workers.Add(Task.Run(() => ResolveWorkerAsync(token)));
         _workers.Add(Task.Run(() => FlushSightingsLoopAsync(token)));
         if (_enableNetwork) _workers.Add(Task.Run(() => ScrapeLoopAsync(token)));
@@ -447,7 +471,10 @@ public sealed class P2PShareService : IAsyncDisposable
     private async Task ResolveOneAsync(string hex, CancellationToken token)
     {
         Interlocked.Increment(ref _lookupsAttempted);
-        var metadata = await Engine.TryFetchMetadataAsync(hex, MetadataTimeout, token, LookupTrackers()).ConfigureAwait(false);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var metadata = await Engine.TryFetchMetadataAsync(hex, _lookupTimeout, token, LookupTrackers()).ConfigureAwait(false);
+        // A lookup cut short by shutdown says nothing about how long lookups take.
+        if (!token.IsCancellationRequested) LookupFinished?.Invoke(started.Elapsed, metadata is not null);
         if (metadata is null) return;
 
         var result = Index.UpsertResolved(metadata);

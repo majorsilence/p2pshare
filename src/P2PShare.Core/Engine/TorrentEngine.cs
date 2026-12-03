@@ -16,7 +16,9 @@ public sealed record EngineOptions(
     int MaximumUploadRateBytesPerSecond,
     // Turn off DHT, UPnP/NAT-PMP and LAN peer discovery. Only meant for tests, which must not
     // reach out to the real network; leave true for the real app.
-    bool EnableNetworkDiscovery = true);
+    bool EnableNetworkDiscovery = true,
+    int MaximumHalfOpenConnections = 64,
+    int MaximumConnections = 400);
 
 public sealed record FetchedMetadata(string InfoHashHex, string Name, long TotalSize, IReadOnlyList<(string Path, long Length)> Files);
 
@@ -65,8 +67,8 @@ public sealed class TorrentEngine : IAsyncDisposable
             AutoSaveLoadMagnetLinkMetadata = true,
             // Search lookups run many torrents at once, each trying to reach peers; the defaults (8
             // half-open, 150 total) make them queue behind each other and mostly time out.
-            MaximumHalfOpenConnections = 64,
-            MaximumConnections = 400,
+            MaximumHalfOpenConnections = options.MaximumHalfOpenConnections,
+            MaximumConnections = options.MaximumConnections,
             MaximumDownloadRate = options.MaximumDownloadRateBytesPerSecond,
             MaximumUploadRate = options.MaximumUploadRateBytesPerSecond,
         }.ToSettings();
@@ -129,6 +131,8 @@ public sealed class TorrentEngine : IAsyncDisposable
             return null;
         }
     }
+
+    private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(8);
 
     private int _abandonedLookups;
 
@@ -333,10 +337,12 @@ public sealed class TorrentEngine : IAsyncDisposable
         // MonoTorrent can throw from StopAllAsync (e.g. ObjectDisposedException) when a torrent is
         // still starting or hashing - such as a share resumed at launch when the user closes the
         // window straight away. We're shutting down regardless, so never let that escape.
-        try { await _engine.StopAllAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+        // Both calls are bounded: a measurement run with 128 lookups at once never finished
+        // shutting down (one thread spun at 100% for a day), and the app's exit waits for this.
+        try { await _engine.StopAllAsync(TimeSpan.FromSeconds(5)).WaitAsync(ShutdownGrace).ConfigureAwait(false); }
         catch (Exception) { }
 
-        try { _engine.Dispose(); }
+        try { await Task.Run(_engine.Dispose).WaitAsync(ShutdownGrace).ConfigureAwait(false); }
         catch (Exception) { }
     }
 }
