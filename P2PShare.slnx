@@ -2,9 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/P2PShare.Core/P2PShare.Core.csproj" />
     <Project Path="src/P2PShare.Desktop/P2PShare.Desktop.csproj" />
+    <Project Path="src/P2PShare.Service/P2PShare.Service.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/P2PShare.Core.Tests/P2PShare.Core.Tests.csproj" />
     <Project Path="tests/P2PShare.Desktop.Tests/P2PShare.Desktop.Tests.csproj" />
+    <Project Path="tests/P2PShare.Service.Tests/P2PShare.Service.Tests.csproj" />
   </Folder>
 </Solution>

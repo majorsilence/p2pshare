@@ -1,6 +1,8 @@
 using Majorsilence.Forms;
 using P2PShare.Core;
+using P2PShare.Core.Api;
 using P2PShare.Core.Engine;
+using P2PShare.Desktop.Dialogs;
 using Timer = Majorsilence.Forms.Timer;
 
 namespace P2PShare.Desktop.Tabs;
@@ -10,15 +12,17 @@ public sealed class LibraryTab : UserControl
     private const string Hint =
         "Shared items are seeded and announced on the DHT. Copy a magnet link to give one to someone. Stopping never deletes your files.";
 
-    private readonly P2PShareService _service;
+    private readonly IShareClient _client;
     private readonly ListView _list;
     private readonly Label _statusLabel;
     private readonly Timer _refreshTimer;
     private readonly Notice _notice = new();
 
-    public LibraryTab(P2PShareService service)
+    public LibraryTab(P2PShareService service) : this(new LocalClient(service)) { }
+
+    public LibraryTab(IShareClient client)
     {
-        _service = service;
+        _client = client;
         BackColor = Theme.PanelBackground;
 
         var topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
@@ -69,10 +73,17 @@ public sealed class LibraryTab : UserControl
         _refreshTimer = new Timer { Interval = 1000 };
         _refreshTimer.Tick += (_, _) => RefreshList();
         _refreshTimer.Start();
+        RefreshList();
     }
 
     private async void ShareFolder()
     {
+        if (_client.IsRemote)
+        {
+            await ShareRemotePathAsync("folder");
+            return;
+        }
+
         using var dialog = new FolderBrowserDialog { Description = "Choose a folder to share" };
         var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
         if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
@@ -81,10 +92,27 @@ public sealed class LibraryTab : UserControl
 
     private async void ShareFile()
     {
+        if (_client.IsRemote)
+        {
+            await ShareRemotePathAsync("file");
+            return;
+        }
+
         using var dialog = new OpenFileDialog { Filter = "All files (*.*)|*.*" };
         var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
         if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.FileName))
             await ShareAndReport(dialog.FileName);
+    }
+
+    // The folder pickers show this machine's disks; a service shares its own, so the path is typed.
+    private async Task ShareRemotePathAsync(string what)
+    {
+        using var dialog = new PromptDialog(
+            $"Share a {what}",
+            $"Full path of the {what} to share, on the machine running the service:", "");
+        var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.Value))
+            await ShareAndReport(dialog.Value.Trim());
     }
 
     private async Task ShareAndReport(string path)
@@ -92,9 +120,16 @@ public sealed class LibraryTab : UserControl
         _notice.Show("Preparing to share (large folders take a while to hash)...");
         RefreshList();
 
-        var ok = await _service.AddSharedPathAsync(path);
-        if (!ok) MessageBox.Show($"Couldn't start sharing:\n{path}\n\nSee the Network tab's activity log for details.", "Share");
-        else _notice.Show("Now sharing. Select it and use \"Copy magnet link\" to give it to someone.");
+        try
+        {
+            var ok = await _client.ShareAsync(path);
+            if (!ok) MessageBox.Show($"Couldn't start sharing:\n{path}\n\nSee the Network tab's activity log for details.", "Share");
+            else _notice.Show("Now sharing. Select it and use \"Copy magnet link\" to give it to someone.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Couldn't start sharing:\n{path}\n\n{ex.Message}", "Share");
+        }
         RefreshList();
     }
 
@@ -112,7 +147,7 @@ public sealed class LibraryTab : UserControl
 
         try
         {
-            await _service.RemoveTransferAsync(snapshot.InfoHashHex);
+            await _client.RemoveTransferAsync(snapshot.InfoHashHex);
             RefreshList();
         }
         catch (Exception ex)
@@ -123,20 +158,32 @@ public sealed class LibraryTab : UserControl
 
     private void OpenSelectedFolder()
     {
-        if (SelectedTransfer() is { } snapshot) Shell.OpenTransferFolder(snapshot);
+        if (SelectedTransfer() is not { } snapshot) return;
+
+        // A folder on a service's machine can't be opened from here; say where it is instead.
+        if (_client.IsRemote) _notice.Show($"On the machine running the service: {Shell.FolderOf(snapshot)}");
+        else Shell.OpenTransferFolder(snapshot);
+        RefreshList();
     }
 
-    private void CopySelectedMagnet()
+    private async void CopySelectedMagnet()
     {
         if (SelectedTransfer() is not { } snapshot) return;
-        if (_service.Engine.GetMagnetLink(snapshot.InfoHashHex) is { } magnet && Shell.Copy(magnet, "Magnet link"))
-            _notice.Show("Magnet link copied.");
+        try
+        {
+            if (await _client.GetMagnetLinkAsync(snapshot.InfoHashHex) is { } magnet && Shell.Copy(magnet, "Magnet link"))
+                _notice.Show("Magnet link copied.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Couldn't get the magnet link:\n{ex.Message}", "P2PShare");
+        }
         RefreshList();
     }
 
     private void RefreshList()
     {
-        var seeds = _service.Engine.GetSnapshots().Where(s => s.IsSeedOnly).ToList();
+        var seeds = _client.Transfers.Where(s => s.IsSeedOnly).ToList();
 
         _list.Repopulate(seeds, s => s.InfoHashHex, s =>
         {

@@ -102,6 +102,26 @@ These are options in `settings.json` (not on the Settings tab) and apply at the 
 with the connection count, lower `MaxHalfOpenConnections` first; the old behaviour is 32, 25, 64, and
 64, 12, 128 is the fast end (about three times the old rate, with the spin risk).
 
+### Keeping the index to a size
+
+The index is a local cache of what the crawler saw, and a torrent takes about 4 KB (66,000 of them
+were 280 MB), so it would otherwise grow until the disk filled. Two limits, both on the Network tab:
+
+- **Keep at most N torrents** (default 500,000, about 2 GB; 0 means no limit). Over it, the index is
+  trimmed to 90% of the limit, so it isn't pruned again a few rows later. Torrents the trackers report
+  no seeders for go first, then ones nobody has checked yet, and torrents with seeders last; within
+  each, the ones seen least often and longest ago go first. A limit under 1,000 is taken as 1,000.
+- **Drop ones not seen for N days** (default 0, never). "Seen" moves when a torrent is first resolved
+  and each time another node asks the crawler about it, so a torrent indexed long ago that nobody has
+  asked about since counts as old.
+
+The app checks every ten minutes, and **Prune now** applies the limits straight away (it also saves
+them; the periodic check uses what was saved). Anything you are downloading or sharing is never
+removed, and a removed torrent is not looked up again for a week. Removing rows frees space inside
+the database file for new torrents to use but doesn't make the file smaller; **Shrink file** does
+that, needs about as much free disk space as the file, and makes searching wait while it runs.
+The limits are also in `settings.json` as `IndexMaxTorrents` and `IndexMaxAgeDays`.
+
 ### Seeder counts
 
 The Seeds and Leechers columns come from tracker *scrapes* (BEP 15 for UDP, BEP 48 for HTTP), which
@@ -154,7 +174,14 @@ src/
     Search/ContentClassifier.cs  Guesses each torrent's category
     Settings/AppSettings.cs   JSON-persisted settings, saved atomically; remembers downloads and shares
     Util/ExpiringSet.cs       Size-capped, time-limited "seen recently" set
+    Api/IShareClient.cs       What the window needs from an engine, wherever it runs
+    Api/LocalClient.cs        The engine inside this process
+    Api/RemoteClient.cs       The engine in a headless service, over HTTP
+    Api/ServiceDiscovery.cs   The service's token, finding a running one, one engine per data folder
     P2PShareService.cs        Wires the crawler -> metadata resolver -> search index together
+  P2PShare.Service/            Headless host: the engine without a window, plus its HTTP API
+    ServiceApi.cs              The endpoints, and the token check in front of all of them
+    ServiceHost.cs / Program.cs  Kestrel, systemd and Windows service hosting
   P2PShare.Desktop/            Majorsilence.Forms UI (desktop today; see "Other platforms" below)
     MainForm.cs                Shell: menu, status bar, tab strip
     Tabs/SearchTab.cs           Query box + results list + download/copy-magnet
@@ -165,6 +192,9 @@ src/
 tests/
   P2PShare.Core.Tests/        Offline tests: crawler over loopback UDP, index, settings, service
   P2PShare.Desktop.Tests/     UI smoke tests on Majorsilence.Forms' offscreen (headless) backend
+  P2PShare.Service.Tests/     The headless service on a loopback port, with a remote client talking to it
+deploy/
+  p2pshare.service            Sample systemd unit
 ```
 
 ## Running it
@@ -186,6 +216,70 @@ Downloads you add and folders you share are remembered and resume the next time 
 your files. If the crawler's UDP port is already taken, the app still starts - the Network tab's
 activity log says so, and downloads and sharing keep working.
 
+### Running headless
+
+The engine can run without a window, on a server, and the window can then connect to it instead of
+running everything itself. The service does everything the window does when it runs its own engine:
+it crawls the DHT, keeps the search index, runs downloads and shares and prunes the index. The window
+shows and controls that, and can be closed and reopened (or opened from another machine) while the
+service carries on.
+
+```bash
+dotnet run --project src/P2PShare.Service                 # try it in a terminal; listens on 127.0.0.1:6980
+dotnet publish src/P2PShare.Service -c Release -o publish  # what a systemd or Windows service runs
+```
+
+The published folder needs the .NET 10 ASP.NET Core runtime on the machine it runs on; add
+`--self-contained -r linux-x64` (or `win-x64`) to bring the runtime with it.
+
+- **A window on the same machine finds it by itself.** The service leaves its address in its data
+  folder, and a window started there connects to it (the status bar says "Connected to ..."; the
+  title bar names the service). `--local` stops it looking for one. A data folder is used by one
+  engine at a time: a second window or service on the same folder is refused with a message, because
+  two would fight over the database and the ports. To run a second engine, give it its own
+  `P2PSHARE_HOME`.
+- **A window on another machine** is told where: `P2PShare.Desktop --connect https://host:7443
+  --token-file token.txt` (or `P2PSHARE_SERVER` and `P2PSHARE_TOKEN`). A `--connect` that fails is
+  reported; it never quietly starts a local engine instead. The window keeps its own size, tab and
+  search view in `client-ui.json`, not on the service.
+- **The token** is made on first start and kept in the data folder as `service-token` (readable by
+  its owner only on Linux and macOS). `P2PShare.Service --print-token` shows it; `P2PSHARE_TOKEN`
+  sets one of your own (16 characters or more). It is a password: whoever has it can start downloads,
+  share any file the service can read, and change settings. Every request needs it, and nothing is
+  served without it.
+- **It listens on this machine only** (`http://127.0.0.1:6980`). To reach it from elsewhere, give it
+  an https address with a certificate (`--urls https://0.0.0.0:7443`, with
+  `Kestrel__Certificates__Default__Path` and `__Password` set), or keep it on loopback and use an SSH
+  tunnel. Plain http on another address is refused unless you pass `--allow-insecure-remote`, for when
+  something in front of it provides https. The window likewise refuses plain http to another machine
+  unless given `--allow-insecure`.
+- **Paths are the service's.** Share Folder and Share File ask for a path typed as the service's
+  machine writes it, the downloads folder is typed too, and Open folder says where a folder is
+  instead of opening it. A `.torrent` file picked in the window is uploaded. The service refuses to
+  treat a path as a download, so a caller can't probe which files exist on it.
+- **On Linux**, `deploy/p2pshare.service` is a systemd unit (`Type=notify`, its own user, nothing
+  outside its data folder writable); the commands to install it are at the top of the file.
+- **On Windows**, from an administrator PowerShell, after publishing to `C:\Program Files\P2PShare`:
+
+  ```powershell
+  New-Service -Name P2PShare -DisplayName "P2PShare" -StartupType Automatic `
+    -BinaryPathName '"C:\Program Files\P2PShare\P2PShare.Service.exe"'
+  # Where it keeps its data (a service doesn't have a normal user profile):
+  Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\P2PShare -Name Environment `
+    -Type MultiString -Value @('P2PSHARE_HOME=C:\ProgramData\P2PShare')
+  Start-Service P2PShare
+  ```
+
+  Then read the token with `$env:P2PSHARE_HOME='C:\ProgramData\P2PShare'; & 'C:\Program
+  Files\P2PShare\P2PShare.Service.exe' --print-token`. It writes its activity log to the console, which
+  under systemd is the journal (a line for each torrent indexed is only there at debug level, to
+  keep it readable); under the Windows service host only warnings and errors reach the event log
+  unless the log level is raised in its configuration. The window's Network tab shows the full log.
+
+Neither the systemd unit nor the Windows service commands have been run on a real machine yet; the
+service itself has been run from a console on Windows and answered a client over loopback. See
+"Known limitations".
+
 ### Using the window
 
 - **Search** runs as you type. Click a column header to sort the whole index by it, click again to
@@ -198,6 +292,7 @@ activity log says so, and downloads and sharing keep working.
 - Keys: **Ctrl+F** search, **Enter** download the selected result, **Esc** clear the search box,
   **F5** refresh, **Delete** remove a transfer (it asks first).
 - The window size, tab, category, "Hide adult" and sort order are remembered.
+- **Network** shows how big the index is and how it is limited; see "Keeping the index to a size".
 
 ## Tests
 
@@ -214,12 +309,10 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 
 ## Known limitations / next steps
 
-- **Lookups limit how fast the index grows.** The crawler finds far more info-hashes than can be
-  looked up: in a five-minute measurement about 16 new ones a second against about 1.5 lookups a
-  second, so most are never tried. A two-day run indexed about 1,300 torrents an hour.
-- **The index is never pruned.** After two days it held about 66,000 torrents in 280 MB, and it only
-  grows. Planned: a size or age limit in Settings and a "Prune now" button, always keeping anything
-  you are downloading or sharing.
+- **Lookups limit how fast the index grows.** The crawler hears of about 70,000 info-hashes an hour
+  and only a few thousand can be looked up, so most are never tried. See "How fast the index grows".
+- **Pruning has only run on test data.** The default limit of 500,000 torrents takes about 11 days to
+  reach at the current rate, and it hasn't been watched on a real index near the limit.
 - **Metadata hit-rate.** Resolution relies on MonoTorrent finding peers for each hash. The
   `announce_peer` observation already carries the announcing peer's address and port, which could be
   handed to the engine as a direct hint (as magnetico does) - this would resolve far more torrents.
@@ -243,10 +336,10 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 - **Sampling depends on other nodes.** BEP 51 is a draft and only some nodes implement it; the
   Network tab shows how many were asked, how many answered and how many info-hashes came back.
 - **The UI was verified headlessly**, not by clicking through a real Avalonia window.
-- **No headless mode yet.** The engine only runs inside the desktop app. Planned: run it as a systemd
-  service on Linux or a Windows service on a server, and let the desktop app connect to a running
-  service instead of running everything itself. That connection will need a token and loopback-only
-  listening by default.
+- **Headless mode is new.** It has been run from a console on Windows and tested over loopback, but
+  not as a systemd or Windows service, not over https with a certificate, not with a window on another
+  machine, and the window has not been looked at while connected to one. It has one token (no users),
+  and the window polls once a second rather than being pushed changes.
 
 ## Other platforms ("progressive desktop/mobile")
 

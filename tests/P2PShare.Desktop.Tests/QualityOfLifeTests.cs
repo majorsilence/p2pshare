@@ -278,6 +278,56 @@ public class QualityOfLifeTests : IDisposable
     }
 
     [Fact]
+    public void The_index_line_gives_the_size_the_limits_and_the_last_prune()
+    {
+        Assert.Equal(
+            $"Search index: {66_000:N0} torrents, 280 MB on disk. Limits: {500_000:N0} torrents at most, no age limit; nothing pruned yet this session.",
+            NetworkTab.DescribeIndex(66_000, 280L * 1024 * 1024, 500_000, 0, null));
+        Assert.Contains("no size limit, 30 day(s) since last seen at most", NetworkTab.DescribeIndex(1, 0, 0, 30, null), StringComparison.Ordinal);
+        // A limit too low to be meant is shown as what will really be used.
+        Assert.Contains($"{1000:N0} torrents at most", NetworkTab.DescribeIndex(1, 0, 5, 0, null), StringComparison.Ordinal);
+        var last = new PruneSummary(new DateTime(2026, 12, 3, 14, 5, 0), 2, 3, 99);
+        Assert.Contains("last prune 14:05 removed 5", NetworkTab.DescribeIndex(1, 0, 0, 0, last), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Prune_now_saves_the_limits_and_says_when_there_is_nothing_to_remove()
+    {
+        await using var service = NewService();
+        Add(service, 1, "ocean waves");
+        var tab = new NetworkTab(service);
+        Host(tab);
+
+        Assert.Equal(AppSettings.DefaultIndexMaxTorrents, (int)tab.MaxTorrentsBox.Value);
+        tab.MaxTorrentsBox.Value = 5;     // too low to be meant: raised to the minimum
+        tab.MaxAgeBox.Value = 90;
+        await tab.PruneNowAsync();
+        tab.RefreshStats();
+
+        Assert.Equal(AppSettings.MinIndexMaxTorrents, (int)tab.MaxTorrentsBox.Value);
+        Assert.Contains("Nothing to remove", tab.IndexText, StringComparison.Ordinal);
+        var saved = AppSettings.Load(_dir);
+        Assert.Equal(AppSettings.MinIndexMaxTorrents, saved.IndexMaxTorrents);
+        Assert.Equal(90, saved.IndexMaxAgeDays);
+        Assert.Equal(1, service.Index.TotalIndexed());
+    }
+
+    [Fact]
+    public async Task Shrink_file_reports_the_size_before_and_after()
+    {
+        await using var service = NewService();
+        Add(service, 1, "ocean waves");
+        var tab = new NetworkTab(service);
+        Host(tab);
+
+        await tab.ShrinkFileAsync();
+        tab.RefreshStats();
+
+        Assert.Contains("Database file:", tab.IndexText, StringComparison.Ordinal);
+        Assert.Equal(1, service.Index.TotalIndexed());
+    }
+
+    [Fact]
     public void The_lookup_line_gives_a_success_rate_and_later_a_pace()
     {
         Assert.Equal("Metadata lookups: 0 tried, 0 resolved, 0 waiting",

@@ -36,8 +36,18 @@ public sealed class SearchIndex : IDisposable
         "CASE WHEN t.seeders > 0 THEN t.seeders WHEN t.seeders IS NULL THEN 0 ELSE -1 END DESC, " +
         "t.seen_count DESC, t.last_seen_utc DESC";
 
+    /// <summary>Rows are removed in transactions of this many, so searches and new entries are never held up for long.</summary>
+    private const int PruneBatchSize = 1000;
+
+    /// <summary>
+    /// Going over the limit trims down to this share of it, so a full index is not pruned again a
+    /// few rows later on every pass.
+    /// </summary>
+    private const double PruneTargetShare = 0.9;
+
     private readonly object _gate = new();
     private readonly SqliteConnection _connection;
+    private readonly string _databasePath;
     private readonly bool _ftsAvailable;
 
     // Kept in memory so the UI can show the total every second without waiting behind a slow query.
@@ -46,6 +56,7 @@ public sealed class SearchIndex : IDisposable
     public SearchIndex(string databasePath)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(databasePath))!);
+        _databasePath = databasePath;
         // One long-lived connection; pooling would only keep the database file locked after Dispose.
         _connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
         _connection.Open();
@@ -340,6 +351,144 @@ public sealed class SearchIndex : IDisposable
             var hashes = new List<string>();
             while (reader.Read()) hashes.Add(reader.GetString(0));
             return hashes;
+        }
+    }
+
+    /// <summary>
+    /// Removes torrents that are too old and, if the index is still over the limit, the least useful
+    /// ones until it is back under it. Never touches a hash in <paramref name="keep"/> (the user's
+    /// downloads and shares). Safe to run while the index is in use: it works in small batches and
+    /// lets other callers in between them.
+    /// </summary>
+    /// <param name="maxTorrents">The most to keep; 0 or less means no limit.</param>
+    /// <param name="maxAge">Torrents last seen longer ago than this go; null means never.</param>
+    /// <remarks>
+    /// When the limit forces a choice, torrents the trackers report no seeders for go first, then
+    /// ones nobody has checked, and torrents with seeders last; within each, the ones seen least
+    /// often and longest ago go first. That keeps what is likeliest to be downloadable.
+    /// </remarks>
+    public PruneResult Prune(int maxTorrents, TimeSpan? maxAge, IEnumerable<string>? keep = null, CancellationToken token = default)
+    {
+        var keepHashes = (keep ?? Array.Empty<string>()).Select(h => h.ToLowerInvariant()).Distinct().ToList();
+        var removedHashes = new List<string>();
+        var byAge = 0;
+        var byLimit = 0;
+
+        if (maxAge is { } age && age > TimeSpan.Zero)
+        {
+            var cutoff = (DateTime.UtcNow - age).ToString("o", CultureInfo.InvariantCulture);
+            var victims = SelectVictims(
+                "SELECT id, info_hash FROM torrents WHERE last_seen_utc < $cutoff AND info_hash NOT IN (SELECT info_hash FROM prune_keep)",
+                keepHashes, cmd => cmd.Parameters.AddWithValue("$cutoff", cutoff));
+            byAge = DeleteInBatches(victims, removedHashes, token);
+        }
+
+        var total = TotalIndexed();
+        if (maxTorrents > 0 && total > maxTorrents && !token.IsCancellationRequested)
+        {
+            var excess = total - (int)(maxTorrents * PruneTargetShare);
+            var victims = SelectVictims(
+                """
+                SELECT id, info_hash FROM torrents
+                WHERE info_hash NOT IN (SELECT info_hash FROM prune_keep)
+                ORDER BY CASE WHEN seeders = 0 THEN 0 WHEN seeders IS NULL THEN 1 ELSE 2 END, seen_count, last_seen_utc, id
+                LIMIT $excess
+                """,
+                keepHashes, cmd => cmd.Parameters.AddWithValue("$excess", excess));
+            byLimit = DeleteInBatches(victims, removedHashes, token);
+        }
+
+        return new PruneResult(byAge, byLimit, TotalIndexed(), removedHashes);
+    }
+
+    /// <summary>Runs <paramref name="sql"/>, which reads the temporary "prune_keep" list of protected hashes, and returns what it picks.</summary>
+    private List<(long Id, string Hash)> SelectVictims(string sql, List<string> keepHashes, Action<SqliteCommand> bind)
+    {
+        lock (_gate)
+        {
+            using (var setup = _connection.CreateCommand())
+            {
+                // Per connection and thrown away with it, so nothing about it is stored in the database file.
+                setup.CommandText = "CREATE TEMP TABLE IF NOT EXISTS prune_keep (info_hash TEXT PRIMARY KEY); DELETE FROM prune_keep;";
+                setup.ExecuteNonQuery();
+            }
+
+            using (var tx = _connection.BeginTransaction())
+            {
+                using var insert = _connection.CreateCommand();
+                insert.Transaction = tx;
+                insert.CommandText = "INSERT OR IGNORE INTO prune_keep (info_hash) VALUES ($hash)";
+                var hash = insert.Parameters.Add("$hash", SqliteType.Text);
+                foreach (var h in keepHashes)
+                {
+                    hash.Value = h;
+                    insert.ExecuteNonQuery();
+                }
+                tx.Commit();
+            }
+
+            using var select = _connection.CreateCommand();
+            select.CommandText = sql;
+            bind(select);
+            using var reader = select.ExecuteReader();
+            var victims = new List<(long, string)>();
+            while (reader.Read()) victims.Add((reader.GetInt64(0), reader.GetString(1)));
+            return victims;
+        }
+    }
+
+    // Stops between batches if cancelled (at shutdown, say), keeping what it has already removed.
+    private int DeleteInBatches(List<(long Id, string Hash)> victims, List<string> removedHashes, CancellationToken token)
+    {
+        var removed = 0;
+        for (var start = 0; start < victims.Count && !token.IsCancellationRequested; start += PruneBatchSize)
+        {
+            var batch = victims.GetRange(start, Math.Min(PruneBatchSize, victims.Count - start));
+            lock (_gate)
+            {
+                using var tx = _connection.BeginTransaction();
+                using var delete = _connection.CreateCommand();
+                delete.Transaction = tx;
+                // The delete trigger keeps the full-text table in step.
+                delete.CommandText = "DELETE FROM torrents WHERE id = $id";
+                var id = delete.Parameters.Add("$id", SqliteType.Integer);
+                var deleted = 0;
+                foreach (var (rowId, hash) in batch)
+                {
+                    id.Value = rowId;
+                    if (delete.ExecuteNonQuery() > 0)
+                    {
+                        deleted++;
+                        removedHashes.Add(hash);
+                    }
+                }
+                tx.Commit();
+                Interlocked.Add(ref _count, -deleted);
+                removed += deleted;
+            }
+        }
+        return removed;
+    }
+
+    /// <summary>Size of the database file on disk, or 0 if it can't be read.</summary>
+    public long FileSizeBytes()
+    {
+        try { return new FileInfo(_databasePath).Length; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    /// <summary>
+    /// Rewrites the database file without the space left by removed rows, which is what makes it
+    /// smaller on disk. Without this, freed space is simply reused by new torrents. Needs room for
+    /// a second copy while it runs and holds the index for that time (seconds for a few hundred MB).
+    /// </summary>
+    public void Compact()
+    {
+        lock (_gate)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "VACUUM";
+            cmd.ExecuteNonQuery();
         }
     }
 

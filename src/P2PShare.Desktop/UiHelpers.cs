@@ -83,6 +83,10 @@ internal static class Shell
         }
     }
 
+    /// <summary>A transfer's own folder, or where it is being saved until that is known.</summary>
+    public static string FolderOf(TransferSnapshot snapshot) =>
+        string.IsNullOrWhiteSpace(snapshot.Folder) ? snapshot.SavePath : snapshot.Folder;
+
     /// <summary>Opens a transfer's own folder, falling back to where it is being saved.</summary>
     public static void OpenTransferFolder(TransferSnapshot snapshot)
     {

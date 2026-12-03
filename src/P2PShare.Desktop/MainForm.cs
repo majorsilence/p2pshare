@@ -1,6 +1,7 @@
 using Majorsilence.Forms;
 using Majorsilence.Forms.Drawing;
 using P2PShare.Core;
+using P2PShare.Core.Api;
 using P2PShare.Desktop.Tabs;
 using Timer = Majorsilence.Forms.Timer;
 
@@ -8,7 +9,8 @@ namespace P2PShare.Desktop;
 
 public sealed class MainForm : Form
 {
-    private readonly P2PShareService _service;
+    private readonly IShareClient _client;
+    private readonly ToolStripStatusLabel _connectionLabel;
     private readonly ToolStripStatusLabel _nodesLabel;
     private readonly ToolStripStatusLabel _speedLabel;
     private readonly ToolStripStatusLabel _indexLabel;
@@ -16,12 +18,14 @@ public sealed class MainForm : Form
     private readonly TabControl _tabs;
     private readonly SearchTab _searchTab;
 
-    public MainForm(P2PShareService service)
-    {
-        _service = service;
-        var ui = service.Settings.Ui;
+    public MainForm(P2PShareService service) : this(new LocalClient(service)) { }
 
-        Text = "P2PShare - DHT File Sharing";
+    public MainForm(IShareClient client)
+    {
+        _client = client;
+        var ui = client.Ui;
+
+        Text = client.IsRemote ? $"P2PShare - {client.Description}" : "P2PShare - DHT File Sharing";
         // Clamped because a hand-edited settings.json can say anything.
         ClientSize = new System.Drawing.Size(Math.Clamp(ui.WindowWidth, 820, 4000), Math.Clamp(ui.WindowHeight, 520, 2400));
         MinimumSize = new System.Drawing.Size(820, 520);
@@ -34,12 +38,12 @@ public sealed class MainForm : Form
         // be added first - otherwise it claims the whole client area before the top/bottom bars
         // reserve their space, and the tab strip ends up painted underneath the menu.
         _tabs = new TabControl { Dock = DockStyle.Fill };
-        _searchTab = new SearchTab(service);
+        _searchTab = new SearchTab(client);
         _tabs.TabPages.Add(MakeTabPage("Search", _searchTab));
-        _tabs.TabPages.Add(MakeTabPage("Downloads", new DownloadsTab(service)));
-        _tabs.TabPages.Add(MakeTabPage("Library", new LibraryTab(service)));
-        _tabs.TabPages.Add(MakeTabPage("Network", new NetworkTab(service)));
-        _tabs.TabPages.Add(MakeTabPage("Settings", new SettingsTab(service)));
+        _tabs.TabPages.Add(MakeTabPage("Downloads", new DownloadsTab(client)));
+        _tabs.TabPages.Add(MakeTabPage("Library", new LibraryTab(client)));
+        _tabs.TabPages.Add(MakeTabPage("Network", new NetworkTab(client)));
+        _tabs.TabPages.Add(MakeTabPage("Settings", new SettingsTab(client)));
         Controls.Add(_tabs);
         _tabs.SelectedIndex = Math.Clamp(ui.SelectedTab, 0, _tabs.TabPages.Count - 1);
 
@@ -54,9 +58,15 @@ public sealed class MainForm : Form
         };
 
         var statusStrip = new StatusStrip();
+        _connectionLabel = new ToolStripStatusLabel($"Service: {client.Description}");
         _nodesLabel = new ToolStripStatusLabel("DHT nodes: 0");
         _speedLabel = new ToolStripStatusLabel("↓ 0 KB/s   ↑ 0 KB/s");
         _indexLabel = new ToolStripStatusLabel("Indexed: 0") { Spring = true, TextAlign = ContentAlignment.MiddleRight };
+        if (client.IsRemote)
+        {
+            statusStrip.Items.Add(_connectionLabel);
+            statusStrip.Items.Add(new ToolStripStatusLabel("|"));
+        }
         statusStrip.Items.Add(_nodesLabel);
         statusStrip.Items.Add(new ToolStripStatusLabel("|"));
         statusStrip.Items.Add(_speedLabel);
@@ -103,17 +113,24 @@ public sealed class MainForm : Form
 
     private void OpenDownloadsFolder()
     {
+        if (_client.IsRemote)
+        {
+            MessageBox.Show(
+                $"Downloads are saved on the machine running the service, in:\n{_client.Settings.DownloadsDirectory}", "Downloads Folder");
+            return;
+        }
+
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = _service.Settings.DownloadsDirectory,
+                FileName = _client.Settings.DownloadsDirectory,
                 UseShellExecute = true,
             });
         }
         catch
         {
-            MessageBox.Show(_service.Settings.DownloadsDirectory, "Downloads Folder");
+            MessageBox.Show(_client.Settings.DownloadsDirectory, "Downloads Folder");
         }
     }
 
@@ -130,11 +147,17 @@ public sealed class MainForm : Form
             MessageBoxIcon.Information);
     }
 
-    private void RefreshStatusBar()
+    internal string ConnectionText => _connectionLabel.Text;
+
+    internal void RefreshStatusBar()
     {
-        _nodesLabel.Text = $"DHT nodes: {_service.Crawler.NodeCount}";
-        _speedLabel.Text = $"↓ {P2PShareService.FormatSize(_service.Engine.TotalDownloadRateBps)}/s   ↑ {P2PShareService.FormatSize(_service.Engine.TotalUploadRateBps)}/s";
-        _indexLabel.Text = $"Indexed: {_service.Index.TotalIndexed():N0}";
+        var status = _client.Status;
+        _connectionLabel.Text = _client.Problem is { } problem
+            ? $"Not connected to {_client.Description}: {problem}"
+            : $"Connected to {_client.Description}";
+        _nodesLabel.Text = $"DHT nodes: {status.Crawler.NodeCount}";
+        _speedLabel.Text = $"↓ {P2PShareService.FormatSize(status.DownloadRateBps)}/s   ↑ {P2PShareService.FormatSize(status.UploadRateBps)}/s";
+        _indexLabel.Text = $"Indexed: {status.IndexedTorrents:N0}";
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
@@ -148,9 +171,9 @@ public sealed class MainForm : Form
     {
         try
         {
-            lock (_service.Settings.SyncRoot)
+            lock (_client.Settings.SyncRoot)
             {
-                var ui = _service.Settings.Ui;
+                var ui = _client.Ui;
                 ui.Maximized = WindowState == FormWindowState.Maximized;
                 // A maximized or minimized size isn't the one to restore to.
                 if (WindowState == FormWindowState.Normal)
@@ -160,7 +183,7 @@ public sealed class MainForm : Form
                 }
                 ui.SelectedTab = _tabs.SelectedIndex;
             }
-            _service.Settings.Save();
+            _client.SaveUi();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

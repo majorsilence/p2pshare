@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Majorsilence.Forms;
 using MonoTorrent.Client;
 using P2PShare.Core;
+using P2PShare.Core.Api;
 using P2PShare.Core.Engine;
 using P2PShare.Core.Search;
 using P2PShare.Desktop.Dialogs;
@@ -11,15 +12,17 @@ namespace P2PShare.Desktop.Tabs;
 
 public sealed class DownloadsTab : UserControl
 {
-    private readonly P2PShareService _service;
+    private readonly IShareClient _client;
     private readonly ListView _list;
     private readonly Label _statusLabel;
     private readonly Timer _refreshTimer;
     private readonly Notice _notice = new();
 
-    public DownloadsTab(P2PShareService service)
+    public DownloadsTab(P2PShareService service) : this(new LocalClient(service)) { }
+
+    public DownloadsTab(IShareClient client)
     {
-        _service = service;
+        _client = client;
         BackColor = Theme.PanelBackground;
 
         var topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
@@ -28,9 +31,9 @@ public sealed class DownloadsTab : UserControl
         var addTorrent = new Button { Left = 148, Top = 8, Width = 140, Height = 28, Text = "Add .torrent..." };
         addTorrent.Click += (_, _) => AddTorrentFile();
         var pause = new Button { Left = 298, Top = 8, Width = 70, Height = 28, Text = "Pause" };
-        pause.Click += (_, _) => WithSelected(s => _service.Engine.PauseAsync(s.InfoHashHex));
+        pause.Click += (_, _) => WithSelected(s => _client.PauseAsync(s.InfoHashHex));
         var resume = new Button { Left = 372, Top = 8, Width = 74, Height = 28, Text = "Resume" };
-        resume.Click += (_, _) => WithSelected(s => _service.Engine.ResumeAsync(s.InfoHashHex));
+        resume.Click += (_, _) => WithSelected(s => _client.ResumeAsync(s.InfoHashHex));
         var remove = new Button { Left = 450, Top = 8, Width = 78, Height = 28, Text = "Remove" };
         remove.Click += (_, _) => RemoveSelected();
         var openFolder = new Button { Left = 538, Top = 8, Width = 110, Height = 28, Text = "Open folder" };
@@ -68,8 +71,8 @@ public sealed class DownloadsTab : UserControl
         var context = new ContextMenuStrip();
         context.Items.Add(new ToolStripMenuItem("Open folder", null, (_, _) => OpenSelectedFolder()));
         context.Items.Add(new ToolStripMenuItem("Copy magnet link", null, (_, _) => CopySelectedMagnet()));
-        context.Items.Add(new ToolStripMenuItem("Pause", null, (_, _) => WithSelected(s => _service.Engine.PauseAsync(s.InfoHashHex))));
-        context.Items.Add(new ToolStripMenuItem("Resume", null, (_, _) => WithSelected(s => _service.Engine.ResumeAsync(s.InfoHashHex))));
+        context.Items.Add(new ToolStripMenuItem("Pause", null, (_, _) => WithSelected(s => _client.PauseAsync(s.InfoHashHex))));
+        context.Items.Add(new ToolStripMenuItem("Resume", null, (_, _) => WithSelected(s => _client.ResumeAsync(s.InfoHashHex))));
         context.Items.Add(new ToolStripMenuItem("Remove...", null, (_, _) => RemoveSelected()));
         _list.ContextMenuStrip = context;
         _list.ItemDoubleClicked += (_, _) => OpenSelectedFolder();
@@ -107,7 +110,7 @@ public sealed class DownloadsTab : UserControl
         using var dialog = new PromptDialog("Add Magnet Link", "Paste a magnet: link (or a 40-character info-hash) to start downloading:", suggested);
         var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
         if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.Value))
-            await AddAsync(dialog.Value, "Add Magnet");
+            await AddAsync(() => _client.AddDownloadAsync(dialog.Value), "Add Magnet");
     }
 
     private async void AddTorrentFile()
@@ -115,16 +118,16 @@ public sealed class DownloadsTab : UserControl
         using var dialog = new OpenFileDialog { Filter = "Torrent files (*.torrent)|*.torrent|All files (*.*)|*.*" };
         var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
         if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.FileName))
-            await AddAsync(dialog.FileName, "Add Torrent");
+            await AddAsync(() => _client.AddTorrentFileAsync(dialog.FileName), "Add Torrent");
     }
 
     // Adding is asynchronous, so errors (a bad magnet, a corrupt .torrent) only surface when it is
     // awaited. Previously the task was dropped and the user was never told it had failed.
-    private async Task AddAsync(string input, string caption)
+    private async Task AddAsync(Func<Task<TransferSnapshot>> add, string caption)
     {
         try
         {
-            var added = await _service.AddDownloadAsync(input);
+            var added = await add();
             _notice.Show($"Added: {SearchIndex.SanitizeName(added.Name, added.InfoHashHex)}");
             RefreshList();
         }
@@ -138,7 +141,7 @@ public sealed class DownloadsTab : UserControl
     {
         if (_list.SelectedItem?.Tag is TransferSnapshot snapshot) return snapshot;
         _notice.Show("Select a transfer first.");
-        RefreshStatus(_service.Engine.GetSnapshots());
+        RefreshStatus(_client.Transfers);
         return null;
     }
 
@@ -170,25 +173,37 @@ public sealed class DownloadsTab : UserControl
             "Remove transfer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         // Act on what the question named, whatever the list has selected by now.
         if (answer == DialogResult.Yes)
-            Run(() => _service.RemoveTransferAsync(snapshot.InfoHashHex));
+            Run(() => _client.RemoveTransferAsync(snapshot.InfoHashHex));
     }
 
     private void OpenSelectedFolder()
     {
-        if (SelectedTransfer() is { } snapshot) Shell.OpenTransferFolder(snapshot);
+        if (SelectedTransfer() is not { } snapshot) return;
+
+        // A folder on a service's machine can't be opened from here; say where it is instead.
+        if (_client.IsRemote) _notice.Show($"On the machine running the service: {Shell.FolderOf(snapshot)}");
+        else Shell.OpenTransferFolder(snapshot);
+        RefreshStatus(_client.Transfers);
     }
 
-    private void CopySelectedMagnet()
+    private async void CopySelectedMagnet()
     {
         if (SelectedTransfer() is not { } snapshot) return;
-        if (_service.Engine.GetMagnetLink(snapshot.InfoHashHex) is { } magnet && Shell.Copy(magnet, "Magnet link"))
-            _notice.Show("Magnet link copied.");
-        RefreshStatus(_service.Engine.GetSnapshots());
+        try
+        {
+            if (await _client.GetMagnetLinkAsync(snapshot.InfoHashHex) is { } magnet && Shell.Copy(magnet, "Magnet link"))
+                _notice.Show("Magnet link copied.");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Couldn't get the magnet link:\n{ex.Message}", "P2PShare");
+        }
+        RefreshStatus(_client.Transfers);
     }
 
     private void RefreshList()
     {
-        var snapshots = _service.Engine.GetSnapshots();
+        var snapshots = _client.Transfers;
         _list.Repopulate(snapshots, s => s.InfoHashHex, s =>
         {
             var row = new ListViewItem(s.Name);

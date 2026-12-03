@@ -19,6 +19,7 @@ official install script.
 ```bash
 dotnet build
 dotnet run --project src/P2PShare.Desktop
+dotnet run --project src/P2PShare.Service   # the engine without a window; see README "Running headless"
 dotnet test
 ```
 
@@ -34,8 +35,10 @@ fails until it is closed.
 bind port 0, and use the loopback fakes (`FakeTrackers.cs`, the fake NAT device in
 `PortMapperTests.cs`). Both `src` projects expose internals to their test project. The UI tests
 render the real forms on Majorsilence.Forms' headless backend; set `P2PSHARE_UI_SNAPSHOTS` to a
-folder to keep the PNGs. CI (`.github/workflows/ci.yml`) runs the core tests on Windows and Ubuntu
-and the UI tests on Windows.
+folder to keep the PNGs. The service tests start the real service (`ServiceHost.Build`) on
+`127.0.0.1:0` over an offline engine and connect a `RemoteClient` to it. CI
+(`.github/workflows/ci.yml`) runs the core and service tests on Windows and Ubuntu and the UI tests
+on Windows.
 
 ## Architecture
 
@@ -56,20 +59,40 @@ and the UI tests on Windows.
     and leecher counts from UDP (BEP 15) and HTTP (BEP 48) scrapes.
   - `Search/SearchIndex.cs` — SQLite + FTS5 (falls back to `LIKE` if FTS5 isn't compiled into the
     SQLitePCLRaw provider in use) local index. `Search/ContentClassifier.cs` — guesses a category.
+    `Prune` removes rows by age and then by size (dead torrents first, then unchecked, then seeded,
+    least-seen and oldest first) in batches of 1,000, trimming to 90% of the cap; `Compact` is
+    `VACUUM`, the only thing that makes the file smaller.
   - `Settings/AppSettings.cs` — JSON settings, saved atomically; remembers downloads and shares.
+    `IndexMaxTorrents` (default 500,000; 0 = none) and `IndexMaxAgeDays` (0 = never) are edited on
+    the Network tab, next to "Prune now" and "Shrink file".
     `LookupWorkers`, `LookupTimeoutSeconds`, `MaxHalfOpenConnections` and `MaxConnections` set how
     hard the background lookups work (defaults 48 / 12 s / 96 / 400; JSON only, not on the Settings
     tab; clamped in `P2PShareService`, workers to 64).
+  - `Api/` — what lets the engine run elsewhere. `IShareClient` is everything the window needs;
+    `LocalClient` wraps `P2PShareService`, `RemoteClient` calls a service over HTTP (a loop polls
+    `/api/overview` and `/api/activity` once a second and keeps the answer, so the properties the
+    window reads each second never wait on the network). `ApiTypes.cs` is the one definition of the
+    wire types and `ApiJson.Options` of the JSON; `ServiceSettings` is the short list of settings a
+    client may change. `ServiceDiscovery` holds the token (`service-token`), the running-service
+    marker (`service.json`) and `InstanceLock` (`instance.lock`, one engine per data folder).
   - `Util/ExpiringSet.cs` — size-capped, time-limited "already tried" set.
   - `P2PShareService.cs` — the only class the UI talks to. Wires crawler → bounded-channel resolver
     worker pool → search index, runs the scrape loop and port mapper, and restores downloads and
     shares on startup. A hash shed from the full queue (DropOldest) is removed from `_attempted`
     again via the channel's `itemDropped` callback, so it is queued anew when seen again.
+    `PruneIndexAsync` runs two minutes after start and every ten minutes, and on "Prune now";
+    pruned hashes go in `_pruned` for a week so they are not looked up again at once.
+- `src/P2PShare.Service/` — the headless host (ASP.NET Core, `UseSystemd`, `UseWindowsService`).
+  `ServiceApi.cs` maps the endpoints behind a token check, `ServiceHost.Build` makes the web app
+  (tests use it with their own service), `ServiceOptions` parses `--urls` and refuses plain http on a
+  non-loopback address, `Program.cs` takes the instance lock, starts the engine and writes
+  `service.json` once the port is open.
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend only so far — see
   README's "Other platforms" section for how to add Android/WASM/iOS heads from the same code).
   One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
-  calls in `UiHelpers.cs`.
-- `tests/P2PShare.Core.Tests/`, `tests/P2PShare.Desktop.Tests/` — xunit.v3.
+  calls in `UiHelpers.cs`. `Startup.cs` decides where the engine runs: `--connect`, else a service
+  found in the data folder, else its own engine behind the instance lock.
+- `tests/P2PShare.Core.Tests/`, `tests/P2PShare.Desktop.Tests/`, `tests/P2PShare.Service.Tests/` — xunit.v3.
 
 ### Why a second, hand-rolled DHT implementation instead of just using MonoTorrent's?
 
@@ -92,6 +115,23 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - A new database column goes in both `CREATE TABLE` and `AddMissingColumns`; `ReadResult` depends on
   the column order in `SelectColumns`.
 - Hold `Settings.SyncRoot` while reading or changing the settings lists.
+- **The window talks to the engine only through `IShareClient`**, never `P2PShareService` or its
+  `Engine`/`Index` directly (the tabs keep a `P2PShareService` constructor only so tests can pass
+  one). What is read every second is a property (cached when remote); anything that can take a
+  while is a `Task`. Don't call `Settings.Save()` from the window: a remote window's copy of the
+  settings is not the service's file, and a stale local copy could overwrite it. Use
+  `SaveSettingsAsync()`, and `SaveUi()` for the window's own state, which never goes to a service.
+- **Every `/api` route needs the token and nothing is served outside `/api`**, not even a ping.
+  A remote caller must not make the service read a path it names: `POST /api/downloads` takes a
+  magnet link or info-hash only (a `.torrent` is uploaded, validated, saved under a name the service
+  picks), and the token check compares hashes in constant time. A non-loopback `http` address is
+  refused by both the service and the window unless the owner opts in.
+- **Take torrents out of the index only through `P2PShareService.PruneIndexAsync`.**
+  `SearchIndex.Prune` alone leaves the service's in-memory set of known hashes wrong (a pruned hash
+  could then never be looked up again, and sightings would be counted for rows that are gone) and
+  forgets to remember what was pruned (so the crawler would put it straight back). Downloads and
+  shares are passed as a keep list and are never pruned. A limit below `MinIndexMaxTorrents` is
+  raised to it, so a typo can't empty the index.
 - **Keep the UI thread off the database.** The index reaches hundreds of megabytes. `SearchTab` runs
   queries in a task and picks the result up on a UI timer; `TotalIndexed()` is a cached count.
 - A magnet link copied for a *download* must not include trackers: a private tracker's address holds
@@ -186,28 +226,23 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 
 ## Known gaps / not yet built
 
-- **The index grows without limit** — nothing is ever pruned. After two days: about 66,000 rows and
-  280 MB. `P2PShareService` also keeps every indexed hash in memory.
-  **Backlog: add pruning.** Open points when it is built:
-  - Settings for a maximum size or row count and a maximum age (by `last_seen_utc`, which has an
-    index); a "Prune now" button and a count of what was removed on the Network tab.
-  - Never prune a hash that is a download or a share.
-  - Deleting a row already keeps the FTS table right (the `torrents_ad` trigger), but `_count` in
-    `SearchIndex` only goes up, and `P2PShareService._indexed` is filled once at start. Both must
-    follow a prune, or `Indexed: N` is wrong and a pruned hash can never be looked up again.
-  - A pruned hash that the crawler samples again will just be looked up and re-added unless the
-    pruner remembers it (for example by leaving it in `_attempted` longer); decide that on purpose.
-  - Run it off the UI thread in small batches; the file only shrinks after a `VACUUM`, so say so in
-    the UI instead of promising freed disk space.
-- **Lookups, not discovery, limit how fast the index grows.** In a five-minute measurement the
-  crawler found about 16 new hashes a second but ran about 1.5 lookups a second (32 workers, 25 s
-  timeout, roughly one in six succeeding). The 1,000-slot queue stayed full, so most hashes were
-  never looked up - and ones dropped from it are still marked "already tried" for 6 hours. A two-day
-  run settled at about 1,300 indexed an hour.
+- **Pruning is new and has only run on test data.** The default cap is 500,000 torrents (about 2 GB),
+  so a real index takes about 11 days at 1,630 torrents an hour to reach it, and pruning has not been
+  seen working on a real index near the cap. `P2PShareService` keeps every indexed hash in memory
+  (estimated 60 MB at the cap).
+  "Last seen" moves when a torrent is resolved or a `get_peers`/`announce_peer` query names it, not on
+  a sample, so with an age limit most rows are "indexed more than N days ago and not asked about".
+  Choosing what goes when over the size cap sorts the whole table (a second or two at 500,000 rows,
+  holding the index's lock); it is rare, but it is a pause.
+- **Lookups, not discovery, limit how fast the index grows.** The crawler hears of about 70,000
+  hashes an hour and the lookups resolve a few thousand; the defaults (48 workers, 12 s, 96 half-open)
+  gave about 1,630 an hour in a 30-minute measurement, up from about 720. Faster settings exist but
+  risk the DHT-thread spin described in the README.
 - Sorting by a column other than the default reads the whole table (about 0.3 s at 66,000 rows, off
   the UI thread).
 - Not yet checked by eye in the real window: header-click sorting, the Yes/No box on Remove, the tab
-  highlight after Ctrl+F, the restored window size. They are covered only by headless tests, if at all.
+  highlight after Ctrl+F, the restored window size, and the index row on the Network tab (limits,
+  "Prune now", "Shrink file"). They are covered only by headless tests, if at all.
 - **Seeder counts go stale in a large index.** One batch of 70 every 15 seconds means a full pass
   over 66,000 rows takes about four hours, far longer than the 30-minute refresh age.
 - Search covers torrent names only, not the file names inside a torrent.
@@ -224,33 +259,16 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   concern.
 - Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
   `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
-- **Backlog: headless mode, and a client that connects to it.** Run the engine without a window, as a
-  systemd service on Linux or a Windows service, and let the desktop app attach to a running service
-  instead of running everything itself. Open points when it is built:
-  - A new host project (for example `P2PShare.Service`, using `UseSystemd` / `UseWindowsService`)
-    that starts `P2PShareService`, with a log to the journal or event log instead of the Network tab.
-    `P2PShare.Core` already has no UI dependency, so this part is mostly wiring.
-  - The tabs take the concrete `P2PShareService` and some reach through `service.Engine`. Put an
-    interface in front of exactly what the UI uses, with a local implementation and a remote one, so
-    the tabs don't care which they have.
-  - The remote side needs request/response calls plus live updates (transfer progress, the activity
-    log, crawler counters), so pick one transport that does both (HTTP with a streaming or SignalR
-    channel, or gRPC).
-  - Security comes first: listen on loopback only by default, require a token, and need TLS before
-    it may listen on anything else. It exposes downloads and file sharing, so it must never be open.
-  - Start-up must tell "a service is already running" apart from "start my own". Two copies on one
-    data folder would fight over the database, the DHT port and the listen port, so use a lock or a
-    pidfile and have the desktop app connect when it finds one.
-  - Things that only make sense on the machine running the engine: "Open folder", the share-folder
-    and `.torrent` pickers, and the clipboard-prefill. When connected remotely they must be hidden or
-    changed (for example upload the `.torrent`), and `Shell.OpenFolder` must never be sent a path
-    that came from the server.
-  - Settings that apply at the next start need a "restart the service" path, and the service needs a
-    config location that doesn't depend on a logged-in user's home folder.
-  - The rule "a search never leaves the machine" becomes "never leaves the user's own service";
-    keep seeder scraping on its own schedule, not triggered by a client's search.
-  - Tests stay offline: the remote client should be testable against an in-process service on
-    loopback.
+- **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
+  over loopback and indexed real torrents; the tests cover the API and the client end to end. Not
+  done: running as a real systemd or Windows service (the unit in `deploy/` and the `New-Service`
+  commands in the README are untested), https with a certificate, a window on another machine, and
+  looking at the window while connected to a service. A force-killed service leaves its UPnP mapping
+  until the lease lapses (a graceful stop removes it) and a stale `service.json`, which `FindLocal`
+  ignores because it checks the process is alive.
+- Headless limits: one token and no users; the window polls once a second (no push); the service logs
+  one line per indexed torrent only at debug level; `ShareAsync` lets a token holder share any path
+  the service's user can read, by design (the token is full control of what the machine shares).
 - `DhtCrawler`'s routing table is a flat capped dictionary, not real Kademlia k-buckets — fine for a
   crawler (the goal is maximum exposure to passing traffic, not efficient routing), but worth
   knowing if you extend it.

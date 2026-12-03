@@ -1,6 +1,7 @@
 using System.Drawing;
 using Majorsilence.Forms;
 using P2PShare.Core;
+using P2PShare.Core.Api;
 using P2PShare.Core.Search;
 using P2PShare.Desktop.Dialogs;
 using Timer = Majorsilence.Forms.Timer;
@@ -30,7 +31,7 @@ public sealed class SearchTab : UserControl
 
     private sealed record Outcome(Request Request, IReadOnlyList<SearchResult> Results, string? Error);
 
-    private readonly P2PShareService _service;
+    private readonly IShareClient _client;
     private readonly ComboBox _category;
     private readonly CheckBox _hideAdult;
     private readonly Label _statusLabel;
@@ -53,11 +54,13 @@ public sealed class SearchTab : UserControl
     internal ListView Results { get; }
     internal string StatusText => _statusLabel.Text;
 
-    public SearchTab(P2PShareService service)
+    public SearchTab(P2PShareService service) : this(new LocalClient(service)) { }
+
+    public SearchTab(IShareClient client)
     {
-        _service = service;
+        _client = client;
         BackColor = Theme.PanelBackground;
-        var ui = service.Settings.Ui;
+        var ui = client.Ui;
 
         var topPanel = new Panel { Dock = DockStyle.Top, Height = 80 };
 
@@ -181,14 +184,15 @@ public sealed class SearchTab : UserControl
         if (_pending is not null) return; // Tick starts the next one if this one turns out stale
 
         var request = CurrentRequest();
-        var index = _service.Index;
+        var client = _client;
         _nextRefresh = DateTime.UtcNow + AutoRefreshInterval;
-        _pending = Task.Run(() =>
+        _pending = Task.Run(async () =>
         {
             try
             {
-                return new Outcome(request, index.Search(request.Query, ResultLimit, request.Category,
-                    excludeAdult: request.HideAdult, sort: request.Sort, descending: request.Descending), null);
+                var found = await client.SearchAsync(request.Query, ResultLimit, request.Category,
+                    request.HideAdult, request.Sort, request.Descending).ConfigureAwait(false);
+                return new Outcome(request, found, null);
             }
             catch (Exception ex)
             {
@@ -296,7 +300,7 @@ public sealed class SearchTab : UserControl
         if (_error is not null) return $"Search failed: {_error}";
         if (_shown is null) return "Loading the index...";
 
-        var total = _service.Index.TotalIndexed();
+        var total = _client.Status.IndexedTorrents;
         if (total == 0) return "Nothing indexed yet - torrents appear here as the DHT crawler finds them.";
 
         var full = _shownCount >= ResultLimit;
@@ -339,9 +343,9 @@ public sealed class SearchTab : UserControl
 
     private void RememberView()
     {
-        lock (_service.Settings.SyncRoot)
+        lock (_client.Settings.SyncRoot)
         {
-            var ui = _service.Settings.Ui;
+            var ui = _client.Ui;
             ui.SearchCategory = SelectedCategory?.ToString() ?? "";
             ui.HideAdult = _hideAdult.Checked;
             ui.SearchSort = _sort.ToString();
@@ -366,9 +370,9 @@ public sealed class SearchTab : UserControl
     {
         try
         {
-            bool already = _service.Engine.GetSnapshots()
+            bool already = _client.Transfers
                 .Any(s => s.InfoHashHex.Equals(result.InfoHashHex, StringComparison.OrdinalIgnoreCase));
-            await _service.AddDownloadAsync(result.Magnet);
+            await _client.AddDownloadAsync(result.Magnet);
             _notice.Show($"{(already ? "Already in Downloads" : "Added to Downloads")}: {result.Name}");
         }
         catch (Exception ex)
@@ -377,11 +381,19 @@ public sealed class SearchTab : UserControl
         }
     }
 
-    private void ShowFiles()
+    private async void ShowFiles()
     {
         if (SelectedResult() is not { } result) return;
 
-        using var dialog = new FilesDialog(result, _service.Index.GetFiles(result.InfoHashHex));
+        IReadOnlyList<IndexedFile> files;
+        try { files = await _client.GetFilesAsync(result.InfoHashHex); }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Couldn't get the file list:\n{ex.Message}", "P2PShare");
+            return;
+        }
+
+        using var dialog = new FilesDialog(result, files);
         var choice = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
         if (choice == DialogResult.OK) _ = DownloadAsync(result);
     }

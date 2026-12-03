@@ -47,6 +47,13 @@ public sealed class ExpiringSet
         }
     }
 
+    /// <summary>True if <paramref name="key"/> was added and has not yet expired. Adds nothing.</summary>
+    public bool Contains(string key)
+    {
+        var now = _clock();
+        lock (_lock) return _entries.TryGetValue(key, out var added) && now - added < _ttl;
+    }
+
     /// <summary>
     /// Forgets <paramref name="key"/>, so the next <see cref="TryAdd"/> for it succeeds. For when
     /// the work it stood for was dropped before it was ever tried.

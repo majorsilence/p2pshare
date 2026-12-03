@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using P2PShare.Core.Api;
 using P2PShare.Core.Dht;
 using P2PShare.Core.Engine;
 using P2PShare.Core.Net;
@@ -11,6 +12,12 @@ namespace P2PShare.Core;
 
 /// <summary>One line of the activity log shown on the Network tab.</summary>
 public sealed record ActivityEntry(DateTime TimeLocal, string Message);
+
+/// <summary>What one pruning pass of the search index did, for the Network tab.</summary>
+public sealed record PruneSummary(DateTime TimeLocal, int RemovedByAge, int RemovedByLimit, int Remaining)
+{
+    public int Removed => RemovedByAge + RemovedByLimit;
+}
 
 /// <summary>
 /// Wires the pieces together: the DHT crawler observes info-hashes circulating on the public
@@ -31,6 +38,17 @@ public sealed class P2PShareService : IAsyncDisposable
     private static readonly TimeSpan ScrapeMaxAge = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ScrapeBackoff = TimeSpan.FromMinutes(5);
     private readonly TrackerScraper _scraper = new();
+
+    // Keeping the search index to its limits: checked now and then, and on demand from the Network
+    // tab. The first check waits so it doesn't compete with start-up.
+    private static readonly TimeSpan PruneFirstDelay = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(10);
+
+    // A removed torrent is still going to be heard of on the network; without a memory of it the
+    // next sighting would queue a lookup and put it straight back, undoing the pruning.
+    private static readonly TimeSpan PrunedMemory = TimeSpan.FromDays(7);
+    private readonly ExpiringSet _pruned = new(AttemptedCapacity, PrunedMemory);
+    private readonly SemaphoreSlim _pruneGate = new(1, 1);
 
     // A hash that timed out may simply have had no reachable peers at that moment; try it again
     // after a while instead of writing it off for the whole session.
@@ -67,6 +85,26 @@ public sealed class P2PShareService : IAsyncDisposable
     internal PortMapper? PortMapper => _portMapper;
 
     /// <summary>Metadata lookups started, resolved, and currently waiting - shown on the Network tab.</summary>
+    /// <summary>The last pruning pass that removed anything; null until one has.</summary>
+    public PruneSummary? LastPrune => Volatile.Read(ref _lastPrune);
+    private PruneSummary? _lastPrune;
+
+    /// <summary>Everything the status bar and the Network tab show, gathered in one go.</summary>
+    public ServiceStatus GetStatus() => new(
+        new CrawlerStats(
+            Crawler.IsRunning, Crawler.NodeCount, Crawler.QueriesObserved, Crawler.UniqueInfoHashesObserved,
+            Crawler.SampleQueriesSent, Crawler.SampleReplies, Crawler.SampledInfoHashes),
+        Engine.Dht.State.ToString(),
+        Engine.Dht.NodeCount,
+        Engine.TotalDownloadRateBps,
+        Engine.TotalUploadRateBps,
+        LookupsAttempted,
+        LookupsResolved,
+        LookupsQueued,
+        Index.TotalIndexed(),
+        Index.FileSizeBytes(),
+        LastPrune);
+
     public long LookupsAttempted => Interlocked.Read(ref _lookupsAttempted);
     public long LookupsResolved => Interlocked.Read(ref _lookupsResolved);
     public int LookupsQueued => _resolutionQueue.Reader.Count;
@@ -188,6 +226,7 @@ public sealed class P2PShareService : IAsyncDisposable
         for (int i = 0; i < _lookupWorkers; i++)
             _workers.Add(Task.Run(() => ResolveWorkerAsync(token)));
         _workers.Add(Task.Run(() => FlushSightingsLoopAsync(token)));
+        _workers.Add(Task.Run(() => PruneLoopAsync(token)));
         if (_enableNetwork) _workers.Add(Task.Run(() => ScrapeLoopAsync(token)));
 
         try
@@ -353,8 +392,95 @@ public sealed class P2PShareService : IAsyncDisposable
             return;
         }
 
+        // Removed on purpose a little while ago: don't spend a lookup on putting it back.
+        if (_pruned.Contains(hex)) return;
+
         if (_attempted.TryAdd(hex))
             _resolutionQueue.Writer.TryWrite(hex);
+    }
+
+    private async Task PruneLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(PruneFirstDelay, token).ConfigureAwait(false);
+            while (true)
+            {
+                try { await PruneIndexAsync(token).ConfigureAwait(false); }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Log($"Could not prune the search index: {ex.Message}");
+                }
+
+                await Task.Delay(PruneInterval, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>
+    /// Applies the index's limits from the settings now: removes torrents not seen for too long and,
+    /// if the index is over its size limit, the least useful ones. Anything being downloaded or
+    /// shared is kept. Also runs by itself every few minutes; one pass at a time.
+    /// </summary>
+    public async Task<PruneSummary> PruneIndexAsync(CancellationToken token = default)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _cts?.Token ?? CancellationToken.None);
+        await _pruneGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        try
+        {
+            int days;
+            int configuredMax;
+            lock (Settings.SyncRoot) (configuredMax, days) = (Settings.IndexMaxTorrents, Settings.IndexMaxAgeDays);
+            var maxTorrents = configuredMax <= 0 ? 0 : Math.Max(configuredMax, AppSettings.MinIndexMaxTorrents);
+            TimeSpan? maxAge = days <= 0 ? null : TimeSpan.FromDays(Math.Min(days, AppSettings.MaxIndexMaxAgeDays));
+
+            var keep = Engine.GetSnapshots().Select(s => s.InfoHashHex).ToList();
+            lock (Settings.SyncRoot) keep.AddRange(Settings.Downloads.Select(d => d.InfoHashHex));
+
+            var result = await Task.Run(() => Index.Prune(maxTorrents, maxAge, keep, linked.Token)).ConfigureAwait(false);
+
+            // The index no longer has these, so the service must stop treating them as known.
+            lock (_indexedLock)
+                foreach (var hash in result.RemovedHashes) _indexed.Remove(hash);
+            foreach (var hash in result.RemovedHashes) _pruned.TryAdd(hash);
+
+            var summary = new PruneSummary(DateTime.Now, result.RemovedByAge, result.RemovedByLimit, result.Remaining);
+            if (result.Removed > 0)
+            {
+                Volatile.Write(ref _lastPrune, summary);
+                var reasons = new List<string>();
+                if (result.RemovedByAge > 0) reasons.Add($"{result.RemovedByAge:N0} not seen for {days} day(s)");
+                if (result.RemovedByLimit > 0) reasons.Add($"{result.RemovedByLimit:N0} over the limit of {maxTorrents:N0}");
+                Log($"Pruned the search index: removed {string.Join(" and ", reasons)}; {result.Remaining:N0} left.");
+            }
+            return summary;
+        }
+        finally
+        {
+            _pruneGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Rewrites the search database so removed torrents' space is given back to the disk. Returns
+    /// the file's size before and after. Searching and new entries wait while it runs.
+    /// </summary>
+    public async Task<(long Before, long After)> CompactIndexAsync(CancellationToken token = default)
+    {
+        await _pruneGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var before = Index.FileSizeBytes();
+            await Task.Run(Index.Compact, token).ConfigureAwait(false);
+            var after = Index.FileSizeBytes();
+            Log($"Compacted the search database: {FormatSize(before)} to {FormatSize(after)}.");
+            return (before, after);
+        }
+        finally
+        {
+            _pruneGate.Release();
+        }
     }
 
     private async Task FlushSightingsLoopAsync(CancellationToken token)

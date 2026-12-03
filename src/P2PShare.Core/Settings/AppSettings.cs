@@ -80,6 +80,24 @@ public sealed class AppSettings
     public int MaxHalfOpenConnections { get; set; } = DefaultMaxHalfOpenConnections;
     public int MaxConnections { get; set; } = DefaultMaxConnections;
 
+    // How big the search index may get. It is only a local cache of what the crawler saw on the
+    // public network, so old rows are expendable; downloads and shares are never removed from it.
+    // Edited on the Network tab; out-of-range values from a hand edit are cleaned up when used.
+
+    /// <summary>Most torrents kept; 0 means no limit. Values below <see cref="MinIndexMaxTorrents"/> count as that.</summary>
+    public int IndexMaxTorrents { get; set; } = DefaultIndexMaxTorrents;
+
+    /// <summary>Torrents not seen for this many days are removed; 0 means never.</summary>
+    public int IndexMaxAgeDays { get; set; }
+
+    // About 4 KB a row on disk (measured: 66,000 rows, 280 MB), so this is roughly 2 GB.
+    public const int DefaultIndexMaxTorrents = 500_000;
+
+    /// <summary>A typo such as "5" must not empty the index, so a limit is never lower than this.</summary>
+    public const int MinIndexMaxTorrents = 1000;
+
+    public const int MaxIndexMaxAgeDays = 36_500;
+
     // Measured on a home connection (README, "How fast the index grows"): successful lookups
     // mostly finish within a few seconds, so a short timeout frees workers for more tries, and the
     // half-open limit is what caps how many tries can be under way. This is about 2.3 times the

@@ -21,6 +21,9 @@ jobs:
           dotnet-version: 10.0.x
       - name: Test engine library
         run: dotnet test tests/P2PShare.Core.Tests --configuration Release
+      # Runs the headless service on a loopback port and connects a remote client to it.
+      - name: Test headless service
+        run: dotnet test tests/P2PShare.Service.Tests --configuration Release
 
   # UI smoke tests render the real forms on Majorsilence.Forms' offscreen backend. Only run on
   # Windows for now, which is where they were developed.
