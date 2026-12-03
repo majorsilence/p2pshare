@@ -194,6 +194,10 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 - **Sampling depends on other nodes.** BEP 51 is a draft and only some nodes implement it; the
   Network tab shows how many were asked, how many answered and how many info-hashes came back.
 - **The UI was verified headlessly**, not by clicking through a real Avalonia window.
+- **No headless mode yet.** The engine only runs inside the desktop app. Planned: run it as a systemd
+  service on Linux or a Windows service on a server, and let the desktop app connect to a running
+  service instead of running everything itself. That connection will need a token and loopback-only
+  listening by default.
 
 ## Other platforms ("progressive desktop/mobile")
 

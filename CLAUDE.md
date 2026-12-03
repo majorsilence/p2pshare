@@ -192,6 +192,33 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - The shutdown-hang fix has no automated test.
 - Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
   `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
+- **Backlog: headless mode, and a client that connects to it.** Run the engine without a window, as a
+  systemd service on Linux or a Windows service, and let the desktop app attach to a running service
+  instead of running everything itself. Open points when it is built:
+  - A new host project (for example `P2PShare.Service`, using `UseSystemd` / `UseWindowsService`)
+    that starts `P2PShareService`, with a log to the journal or event log instead of the Network tab.
+    `P2PShare.Core` already has no UI dependency, so this part is mostly wiring.
+  - The tabs take the concrete `P2PShareService` and some reach through `service.Engine`. Put an
+    interface in front of exactly what the UI uses, with a local implementation and a remote one, so
+    the tabs don't care which they have.
+  - The remote side needs request/response calls plus live updates (transfer progress, the activity
+    log, crawler counters), so pick one transport that does both (HTTP with a streaming or SignalR
+    channel, or gRPC).
+  - Security comes first: listen on loopback only by default, require a token, and need TLS before
+    it may listen on anything else. It exposes downloads and file sharing, so it must never be open.
+  - Start-up must tell "a service is already running" apart from "start my own". Two copies on one
+    data folder would fight over the database, the DHT port and the listen port, so use a lock or a
+    pidfile and have the desktop app connect when it finds one.
+  - Things that only make sense on the machine running the engine: "Open folder", the share-folder
+    and `.torrent` pickers, and the clipboard-prefill. When connected remotely they must be hidden or
+    changed (for example upload the `.torrent`), and `Shell.OpenFolder` must never be sent a path
+    that came from the server.
+  - Settings that apply at the next start need a "restart the service" path, and the service needs a
+    config location that doesn't depend on a logged-in user's home folder.
+  - The rule "a search never leaves the machine" becomes "never leaves the user's own service";
+    keep seeder scraping on its own schedule, not triggered by a client's search.
+  - Tests stay offline: the remote client should be testable against an in-process service on
+    loopback.
 - `DhtCrawler`'s routing table is a flat capped dictionary, not real Kademlia k-buckets — fine for a
   crawler (the goal is maximum exposure to passing traffic, not efficient routing), but worth
   knowing if you extend it.
