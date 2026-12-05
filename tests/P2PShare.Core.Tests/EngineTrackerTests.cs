@@ -1,6 +1,5 @@
 using MonoTorrent;
 using P2PShare.Core.Engine;
-using P2PShare.Core.Net;
 using P2PShare.Core.Settings;
 
 namespace P2PShare.Core.Tests;
@@ -184,42 +183,46 @@ public class EngineTrackerTests
         settings.DownloadsDirectory = dir.File("downloads");
         settings.ListenPort = Net.FreeTcpPort();
         settings.CrawlerPort = 0;
+        settings.Trackers = new List<string>(); // the default list is the public trackers
         return settings;
     }
 
     [Fact]
     public async Task The_service_uses_the_settings_list_and_picks_up_edits_without_a_restart()
     {
+        // Loopback trackers stand in for a user's list: these announce for real, and must not reach
+        // the public trackers. (That a new install starts with TrackerList.Defaults is TrackerListTests'.)
         using var dir = new TempDir();
+        await using var mine = new FakeUdpTracker();
+        await using var edited = new FakeUdpTracker();
         var settings = OfflineSettings(dir);
+        settings.Trackers = new List<string> { mine.Url };
         await using var service = new P2PShareService(settings, enableNetwork: false);
         await service.StartAsync();
 
-        // Default list first...
+        // The list as it is first...
         var first = MakeFile(dir, "first.bin");
         Assert.True(await service.AddSharedPathAsync(first));
         var firstTorrent = await Torrent.LoadAsync(Path.Combine(settings.AppDataDirectory, "torrents", "first.bin.torrent"));
-        Assert.Equal(Normalised(TrackerList.Defaults), Normalised(firstTorrent.AnnounceUrls.SelectMany(t => t)));
+        Assert.Equal(Normalised(new[] { mine.Url }), Normalised(firstTorrent.AnnounceUrls.SelectMany(t => t)));
 
         // ...then an edit made in the Settings tab applies to the very next thing added.
-        lock (settings.SyncRoot) settings.Trackers = new List<string> { "udp://edited.example.org:1337/announce" };
+        lock (settings.SyncRoot) settings.Trackers = new List<string> { edited.Url };
         var second = MakeFile(dir, "second.bin");
         Assert.True(await service.AddSharedPathAsync(second));
         var secondTorrent = await Torrent.LoadAsync(Path.Combine(settings.AppDataDirectory, "torrents", "second.bin.torrent"));
-        Assert.Equal(new[] { new Uri("udp://edited.example.org:1337/announce").ToString() }, secondTorrent.AnnounceUrls.SelectMany(t => t).Select(u => new Uri(u).ToString()));
+        Assert.Equal(Normalised(new[] { edited.Url }), Normalised(secondTorrent.AnnounceUrls.SelectMany(t => t)));
 
         // A magnet download added now gets the edited list too.
         await service.AddDownloadAsync($"magnet:?xt=urn:btih:{MagnetHash}");
-        Assert.Equal(new[] { new Uri("udp://edited.example.org:1337/announce").ToString() },
-            service.Engine.GetTrackerUrls(MagnetHash).Select(u => new Uri(u).ToString()));
+        Assert.Equal(Normalised(new[] { edited.Url }), Normalised(service.Engine.GetTrackerUrls(MagnetHash)));
     }
 
     [Fact]
     public async Task An_empty_list_means_downloads_use_the_dht_only()
     {
         using var dir = new TempDir();
-        var settings = OfflineSettings(dir);
-        settings.Trackers = new List<string>();
+        var settings = OfflineSettings(dir); // an empty list
         await using var service = new P2PShareService(settings, enableNetwork: false);
         await service.StartAsync();
 

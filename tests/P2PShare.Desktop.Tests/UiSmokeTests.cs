@@ -30,6 +30,7 @@ public class UiSmokeTests : IDisposable
         settings.DownloadsDirectory = Path.Combine(_dir, "downloads");
         settings.CrawlerPort = 0;
         settings.ListenPort = FreeTcpPort();
+        settings.Trackers = new List<string>(); // the default list is the public trackers
         return new P2PShareService(settings, enableNetwork: false);
     }
 

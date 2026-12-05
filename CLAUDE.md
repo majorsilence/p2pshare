@@ -40,8 +40,9 @@ fails until it is closed.
 `new P2PShareService(settings, enableNetwork: false)`, give `DhtCrawler` an empty bootstrap list,
 bind port 0, and use the loopback fakes (`FakeTrackers.cs`, the fake NAT device in
 `PortMapperTests.cs`). `enableNetwork: false` does not stop tracker announces, and `AppSettings`'
-default tracker list is the public one, so a test that adds a download or share sets `Trackers`
-(several older tests don't yet, and do announce to the public trackers). Real transfers run between
+default tracker list is the public one, so every test helper that makes a service sets `Trackers`
+(empty, or a `FakeUdpTracker`); `EngineTrackerTests`' engine-level tests hand the engine made-up
+`example.org` hosts only to check where they end up. Real transfers run between
 two offline services that find each other through `FakeUdpTracker`, which answers announces
 (`TransferTests.cs`); `TorrentEngine`'s internal constructor takes MonoTorrent `Factories` (a disk
 that stalls, say) and the shutdown grace. Both `src` projects expose internals to their test
@@ -331,10 +332,6 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - **The lookup settings (workers, timeout, connection limits) are not on the Settings tab**, and the
   DHT-thread spin described under MonoTorrent above has no fix in 3.0.2, the version in use. The
   3.9.0-alpha doesn't spin but corrupts resumed downloads (MonoTorrent above), so it can't be used yet.
-- Offline tests that keep the default tracker list (`ServiceTests`, `EngineTrackerTests`' service
-  tests, `PruningTests`, and the service tests through `RunningService`) announce their shares and
-  magnets to the public trackers, against the rule above. Their run times also vary a lot (one took
-  45 s once and under 6 s in other runs), possibly because of it.
 - Each lookup is given up to four trackers but announces to one (one tier, see MonoTorrent above), so
   at ~4 lookups a second each of the six built-in trackers sees a lookup every second or two (a start
   and a stop announce each).

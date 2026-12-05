@@ -279,6 +279,7 @@ public class PeerHintTests
         settings.DownloadsDirectory = dir.File("downloads");
         settings.ListenPort = Net.FreeTcpPort();
         settings.CrawlerPort = 0;
+        settings.Trackers = new List<string>(); // the default list is the public trackers
         return settings;
     }
 

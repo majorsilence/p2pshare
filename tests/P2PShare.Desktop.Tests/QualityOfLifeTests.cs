@@ -29,6 +29,7 @@ public class QualityOfLifeTests : IDisposable
         var settings = AppSettings.Load(_dir);
         settings.DownloadsDirectory = Path.Combine(_dir, "downloads");
         settings.CrawlerPort = 0;
+        settings.Trackers = new List<string>(); // the default list is the public trackers
         var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         listener.Start();
         settings.ListenPort = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;

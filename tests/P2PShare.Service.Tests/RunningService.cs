@@ -44,6 +44,7 @@ internal sealed class RunningService : IAsyncDisposable
         settings.DownloadsDirectory = Path.Combine(directory, "downloads");
         settings.ListenPort = FreePort();
         settings.CrawlerPort = 0;
+        settings.Trackers = new List<string>(); // the default list is the public trackers
         var service = new P2PShareService(settings, enableNetwork: false);
         if (startEngine) await service.StartAsync();
 
