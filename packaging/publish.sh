@@ -68,18 +68,22 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/$name"
 cp -R "$out/desktop" "$out/service" "$stage/$name/"
-extras=(packaging/README.txt)
+top_extras=(packaging/README.txt LICENSE LICENSE-MIT LICENSE-APACHE LICENSE-BSD-3-Clause)
 # What each platform needs to run the service by hand from the zip.
+service_extras=()
 case "$rid" in
-  win-*) extras+=(packaging/windows/install-service.ps1 packaging/windows/uninstall-service.ps1) ;;
-  linux-*) extras+=(deploy/p2pshare.service) ;;
+  win-*) service_extras+=(packaging/windows/install-service.ps1 packaging/windows/uninstall-service.ps1) ;;
+  linux-*) service_extras+=(deploy/p2pshare.service) ;;
 esac
-for extra in "${extras[@]}"; do
-  dest="$stage/$name/service"
-  [ "$extra" = packaging/README.txt ] && dest="$stage/$name"
-  cp "$extra" "$dest/"
-  chmod 0644 "$dest/$(basename "$extra")"
-done
+copy_extras() {
+  local dest=$1; shift
+  for extra in "$@"; do
+    cp "$extra" "$dest/"
+    chmod 0644 "$dest/$(basename "$extra")"
+  done
+}
+copy_extras "$stage/$name" "${top_extras[@]}"
+if [ ${#service_extras[@]} -gt 0 ]; then copy_extras "$stage/$name/service" "${service_extras[@]}"; fi
 
 zip_path="$(cd "$dist" && pwd)/$name.zip"
 rm -f "$zip_path"

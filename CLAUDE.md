@@ -52,10 +52,13 @@ main executable signs the bundle, which fails while the assemblies are unsigned)
 branch run can't be started with `workflow_dispatch` until `release.yml` is on main; to test a
 change to it on a branch, add a temporary `push: branches:` trigger and remove it before merging.
 Proven by a green Actions run: every package builds and its smoke test passes on Ubuntu x64 and
-arm64, Fedora (in a container with systemd), macOS (arm64) and Windows Server (x64); the arm64
-Windows installer is built but never run. Also proven locally in Docker: the Linux packages on
-Debian 13 and Ubuntu 22.04, and the window drawing with only its declared dependencies. The macOS
-menu bar says "Avalonia Application" (the framework's default app name), not P2PShare.
+arm64, Fedora (in a container with systemd), macOS (arm64), Windows Server (x64) and Windows 11
+on arm64 (the arm64 installer, built on x64, is run on a `windows-11-arm` runner). Also proven
+locally in Docker: the Linux packages on Debian 13 and Ubuntu 22.04, and the window drawing with
+only its declared dependencies. The icon's source is `assets/p2pshare.svg`; `assets/make-icons.sh`
+regenerates the PNG, `.ico` and `.icns` files from it, which are committed because the Windows
+build embeds the `.ico`. Licensing: MIT OR Apache-2.0 OR BSD-3-Clause (`LICENSE`, `LICENSE-*`),
+copyright "The P2PShare contributors"; the packages carry the license files.
 
 **Tests must stay offline** — no public DHT, real tracker or real router. Use
 `new P2PShareService(settings, enableNetwork: false)`, give `DhtCrawler` an empty bootstrap list,
@@ -130,7 +133,11 @@ tests on Windows.
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend only so far — see
   README's "Other platforms" section for how to add Android/WASM/iOS heads from the same code).
   One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
-  calls in `UiHelpers.cs`. `Startup.cs` decides where the engine runs: `--connect`, else a service
+  calls in `UiHelpers.cs`. `AppIdentity.Apply` gives a top-level window the icon (embedded from
+  `assets/p2pshare.ico`). The macOS menu bar says "Avalonia Application": Majorsilence.Forms starts
+  Avalonia internally (`AvaloniaBootstrap` is internal) without a name, and setting
+  `Avalonia.Application.Current.Name` afterwards, even on `Shown`, doesn't change it (tried on a
+  macOS runner). Fixing it needs a hook in Majorsilence.Forms or native calls. `Startup.cs` decides where the engine runs: `--connect`, else a service
   found in the data folder, else its own engine behind the instance lock.
 - `tests/P2PShare.Core.Tests/`, `tests/P2PShare.Desktop.Tests/`, `tests/P2PShare.Service.Tests/` — xunit.v3.
 

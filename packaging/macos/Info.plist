@@ -9,6 +9,8 @@
   <string>P2PShare</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.majorsilence.p2pshare</string>
+  <key>CFBundleIconFile</key>
+  <string>P2PShare.icns</string>
   <key>CFBundleExecutable</key>
   <string>P2PShare.Desktop</string>
   <key>CFBundlePackageType</key>

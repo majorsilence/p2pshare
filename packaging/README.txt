@@ -3,6 +3,7 @@ P2PShare
 
 A file-sharing client whose search comes from crawling the BitTorrent mainline DHT.
 Source, documentation and the full README: https://github.com/majorsilence/p2pshare
+License: MIT, Apache-2.0 or BSD-3-Clause, your choice (see LICENSE).
 
 Both programs are self-contained: the .NET runtime is included, nothing else needs installing.
 

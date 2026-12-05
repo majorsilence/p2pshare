@@ -218,6 +218,7 @@ tests/
   P2PShare.Service.Tests/     The headless service on a loopback port, with a remote client talking to it
 deploy/
   p2pshare.service            systemd unit (installed by the p2pshare-service package)
+assets/                       The app icon: p2pshare.svg and the .ico, .icns and PNGs made from it
 packaging/                    Release packaging, run by .github/workflows/release.yml
   publish.sh                  Self-contained publish of the window and the service, and the zip
   linux/                      .deb and .rpm (nfpm configs, maintainer scripts, .desktop entry)
@@ -423,6 +424,8 @@ goes to `artifacts/dist`.
   hand, or put the ISP modem in bridge mode.
 - **Sampling depends on other nodes.** BEP 51 is a draft and only some nodes implement it; the
   Network tab shows how many were asked, how many answered and how many info-hashes came back.
+- **The macOS menu bar says "Avalonia Application"** instead of P2PShare: the UI framework starts
+  Avalonia without the app's name and offers no way to give it one yet.
 - **The UI was verified headlessly**, not by clicking through a real Avalonia window.
 - **Headless mode is new.** It has been run from a console on Windows and tested over loopback, but
   not as a systemd or Windows service, not over https with a certificate, not with a window on another
@@ -461,6 +464,15 @@ unpredictable IP addresses, which is exactly what DHT and BitTorrent peer traffi
   fetching metadata or pieces from real internet peers. Run it on a normal machine (your desktop,
   not a locked-down cloud sandbox) and that part lights up — a BitTorrent client is simply the
   wrong kind of thing to run somewhere that can't make arbitrary outbound connections.
+
+## License
+
+P2PShare is available under your choice of the [MIT License](LICENSE-MIT), the
+[Apache License 2.0](LICENSE-APACHE) or the [BSD 3-Clause License](LICENSE-BSD-3-Clause)
+(SPDX: `MIT OR Apache-2.0 OR BSD-3-Clause`); pick whichever suits you. Contributions are accepted
+under the same three choices. The release packages also contain third-party components (the .NET
+runtime, MonoTorrent, Majorsilence.Forms, Avalonia, SkiaSharp, SQLite and others) under their own
+licenses.
 
 ## Legal note
 

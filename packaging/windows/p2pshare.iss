@@ -52,6 +52,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\P2PShare.Desktop.exe
+SetupIconFile=..\..\assets\p2pshare.ico
 UninstallDisplayName=P2PShare
 CloseApplications=yes
 SetupLogging=yes
@@ -69,6 +70,7 @@ Source: "{#SourceDir}\service\*"; DestDir: "{app}\service"; Flags: ignoreversion
 Source: "install-service.ps1"; DestDir: "{app}\service"; Flags: ignoreversion
 Source: "uninstall-service.ps1"; DestDir: "{app}\service"; Flags: ignoreversion
 Source: "..\README.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion
+Source: "..\..\LICENSE*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\P2PShare"; Filename: "{app}\P2PShare.Desktop.exe"

@@ -26,6 +26,7 @@ public sealed class MainForm : Form
         var ui = client.Ui;
 
         Text = client.IsRemote ? $"P2PShare - {client.Description}" : "P2PShare - DHT File Sharing";
+        AppIdentity.Apply(this);
         // Clamped because a hand-edited settings.json can say anything.
         ClientSize = new System.Drawing.Size(Math.Clamp(ui.WindowWidth, 820, 4000), Math.Clamp(ui.WindowHeight, 520, 2400));
         MinimumSize = new System.Drawing.Size(820, 520);

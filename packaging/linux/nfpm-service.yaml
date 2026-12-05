@@ -12,6 +12,7 @@ priority: optional
 maintainer: ${MAINTAINER}
 vendor: P2PShare
 homepage: https://github.com/majorsilence/p2pshare
+license: MIT OR Apache-2.0 OR BSD-3-Clause
 description: |-
   P2PShare headless engine: BitTorrent DHT search index, downloads and shares
   Runs the P2PShare engine as a systemd service with no window. It crawls the
@@ -35,6 +36,22 @@ contents:
     dst: /usr/bin/p2pshare-service
     file_info:
       mode: 0755
+  - src: LICENSE
+    dst: /usr/share/doc/p2pshare-service/LICENSE
+    file_info:
+      mode: 0644
+  - src: LICENSE-MIT
+    dst: /usr/share/doc/p2pshare-service/LICENSE-MIT
+    file_info:
+      mode: 0644
+  - src: LICENSE-APACHE
+    dst: /usr/share/doc/p2pshare-service/LICENSE-APACHE
+    file_info:
+      mode: 0644
+  - src: LICENSE-BSD-3-Clause
+    dst: /usr/share/doc/p2pshare-service/LICENSE-BSD-3-Clause
+    file_info:
+      mode: 0644
 
 overrides:
   deb:

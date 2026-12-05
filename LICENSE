@@ -1,0 +1,15 @@
+P2PShare is licensed under your choice of any one of these three licenses:
+
+  - the MIT License            (LICENSE-MIT)
+  - the Apache License 2.0     (LICENSE-APACHE)
+  - the BSD 3-Clause License   (LICENSE-BSD-3-Clause)
+
+SPDX-License-Identifier: MIT OR Apache-2.0 OR BSD-3-Clause
+
+Copyright (c) 2026 The P2PShare contributors.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in
+P2PShare is licensed under the same three choices, without any additional terms or conditions.
+
+The release packages also contain third-party components (the .NET runtime, MonoTorrent,
+Majorsilence.Forms, Avalonia, SkiaSharp, SQLite and others), which keep their own licenses.

@@ -5,7 +5,13 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <ApplicationIcon>..\..\assets\p2pshare.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The window's own icon (AppIdentity); the line above only marks the .exe. -->
+    <EmbeddedResource Include="..\..\assets\p2pshare.ico" LogicalName="P2PShare.Desktop.p2pshare.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Majorsilence.Forms" Version="26.11.18" />

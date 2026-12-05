@@ -8,6 +8,7 @@ public sealed class StartupProblemForm : Form
     public StartupProblemForm(string message)
     {
         Text = "P2PShare";
+        AppIdentity.Apply(this);
         ClientSize = new System.Drawing.Size(560, 240);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.WindowBackground;

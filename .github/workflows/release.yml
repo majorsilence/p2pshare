@@ -159,7 +159,8 @@ jobs:
       fail-fast: false
       matrix:
         rid: [win-x64, win-arm64]
-    # Both are built here; only the x64 installer can be run on this runner.
+    # Both are built here. The x64 installer is tested here too, the arm64 one on an arm64 runner
+    # (windows-arm64-smoke-test).
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -200,9 +201,32 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # The arm64 installer built above, installed and started on an arm64 Windows machine.
+  windows-arm64-smoke-test:
+    needs: [version, windows]
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-win-arm64
+          path: artifacts/dist
+      - name: Smoke test the installer
+        shell: pwsh
+        run: packaging/windows/smoke-test.ps1 -Installer "artifacts/dist/p2pshare-$env:VERSION-win-arm64-setup.exe"
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: setup-log-win-arm64
+          path: ${{ runner.temp }}/p2pshare-setup.log
+          if-no-files-found: ignore
+
   release:
     if: github.ref_type == 'tag'
-    needs: [version, test, linux, macos, windows]
+    needs: [version, test, linux, macos, windows, windows-arm64-smoke-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

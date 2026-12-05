@@ -28,6 +28,8 @@ trap 'rm -rf "$work"' EXIT
 app="$work/P2PShare.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp -R "$src/." "$app/Contents/MacOS/"
+cp assets/p2pshare.icns "$app/Contents/Resources/P2PShare.icns"
+cp LICENSE LICENSE-MIT LICENSE-APACHE LICENSE-BSD-3-Clause "$app/Contents/Resources/"
 sed -e "s/@NUMERIC_VERSION@/$numeric/g" -e "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 

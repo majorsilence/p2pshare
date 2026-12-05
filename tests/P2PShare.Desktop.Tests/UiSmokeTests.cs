@@ -161,6 +161,17 @@ public class UiSmokeTests : IDisposable
         return found ?? throw new InvalidOperationException("log box not found");
     }
 
+    [Fact]
+    public async Task The_windows_the_app_starts_with_carry_its_icon()
+    {
+        var icon = AppIdentity.LoadIcon();
+        Assert.Equal(256, icon.Width); // the largest of the sizes in assets/p2pshare.ico
+
+        await using var service = NewService();
+        Assert.NotNull(new MainForm(service).Icon);
+        Assert.NotNull(new P2PShare.Desktop.Dialogs.StartupProblemForm("Can't reach the service.").Icon);
+    }
+
     private static async Task<bool> Wait(Func<bool> condition)
     {
         for (int i = 0; i < 100; i++)

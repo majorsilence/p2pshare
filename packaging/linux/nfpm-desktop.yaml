@@ -12,6 +12,7 @@ priority: optional
 maintainer: ${MAINTAINER}
 vendor: P2PShare
 homepage: https://github.com/majorsilence/p2pshare
+license: MIT OR Apache-2.0 OR BSD-3-Clause
 description: |-
   File sharing with search powered by the BitTorrent DHT
   P2PShare is a file-sharing client in the spirit of Napster, Kazaa and eMule.
@@ -33,6 +34,58 @@ contents:
       mode: 0755
   - src: packaging/linux/p2pshare.desktop
     dst: /usr/share/applications/p2pshare.desktop
+    file_info:
+      mode: 0644
+  - src: assets/p2pshare.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/p2pshare.svg
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: assets/png/p2pshare-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/p2pshare.png
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/p2pshare/LICENSE
+    file_info:
+      mode: 0644
+  - src: LICENSE-MIT
+    dst: /usr/share/doc/p2pshare/LICENSE-MIT
+    file_info:
+      mode: 0644
+  - src: LICENSE-APACHE
+    dst: /usr/share/doc/p2pshare/LICENSE-APACHE
+    file_info:
+      mode: 0644
+  - src: LICENSE-BSD-3-Clause
+    dst: /usr/share/doc/p2pshare/LICENSE-BSD-3-Clause
     file_info:
       mode: 0644
 
