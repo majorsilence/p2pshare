@@ -44,12 +44,12 @@ default tracker list is the public one, so a test that adds a download or share 
 (several older tests don't yet, and do announce to the public trackers). Real transfers run between
 two offline services that find each other through `FakeUdpTracker`, which answers announces
 (`TransferTests.cs`); `TorrentEngine`'s internal constructor takes MonoTorrent `Factories` (a disk
-that stalls, say) and the shutdown grace. Both `src` projects expose internals to their test project. The UI tests
-render the real forms on Majorsilence.Forms' headless backend; set `P2PSHARE_UI_SNAPSHOTS` to a
-folder to keep the PNGs. The service tests start the real service (`ServiceHost.Build`) on
-`127.0.0.1:0` over an offline engine and connect a `RemoteClient` to it. CI
-(`.github/workflows/ci.yml`) runs the core and service tests on Windows and Ubuntu and the UI tests
-on Windows.
+that stalls, say) and the shutdown grace. Both `src` projects expose internals to their test
+project. The UI tests render the real forms on Majorsilence.Forms' headless backend; set
+`P2PSHARE_UI_SNAPSHOTS` to a folder to keep the PNGs. The service tests start the real service
+(`ServiceHost.Build`) on `127.0.0.1:0` over an offline engine and connect a `RemoteClient` to it.
+CI (`.github/workflows/ci.yml`) runs the core and service tests on Windows and Ubuntu and the UI
+tests on Windows.
 
 ## Architecture
 
@@ -194,9 +194,10 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   against ~4,500 (two 15-minute runs, 3 December). Re-measured 5 December with peer hints, 10-minute
   runs, same day: 48/12/96 gave 2,740/h on the alpha against 1,627 on 3.0.2 (132 against 281 MB);
   64/12/128 gave 4,104 against 2,161 (135 against 456 MB); 128/12/256 on the alpha (cap lifted,
-  128 in flight) 6,717/h, 213 MB, no spin in any run. About one lookup in 5.4 resolves on the alpha,
-  one in 9 on 3.0.2. One alpha run took 25 s to shut down (lookups outlived their 5 s grace); the
-  others 0.3 s. On the alpha, 64 workers would be a safe default and the cap could rise; not on 3.0.2.
+  128 in flight) 6,717/h, 213 MB, no spin in any run. About 18% of lookups resolve on the alpha
+  (15% at 128), 10-12% on 3.0.2. One alpha run took 25 s to shut down (lookups outlived their 5 s
+  grace); the others 0.3 s. So on 3.0.2 keep 48 and the 64 cap; on a fixed MonoTorrent that behaves
+  like the alpha, 64 could be the default and the cap could rise, after longer runs.
   `AppSettings.MaxLookupWorkers` caps workers at 64, and `TorrentEngine.DisposeAsync` and
   `Program.cs` bound the shutdown (8 s for the engine, 30 s for the host) so a spinning engine can't
   keep the window's process alive.
@@ -235,10 +236,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - **An upload limit starves the peer it limits** (3.0.2 and the alpha alike, loopback test, cause not
   found). With the seeder at `MaxUploadKBps` 200, the downloader got bursts of ~200 KB, after which
   its side closed the connection, and retried the seeder 10 s, then 30 s later: a few KB/s on average.
-  MonoTorrent logs only "Closing connection". After a connection closes it retries that peer after
-  10 s, then 30 s. The loopback tests avoid rate limits for this reason.
+  MonoTorrent logs only "Closing connection". The loopback tests avoid rate limits for this reason.
 - Stopping a torrent closes its files; if the disk never answers, stopping never finishes, and only
-  the bound in `TorrentEngine.DisposeAsync` gets the app out (`BoundedShutdownTests` stalls a
+  the bound in `TorrentEngine.DisposeAsync` gets the app out (`BoundedShutdownTests` stalls an
   `IPieceWriter` from `Factories.WithPieceWriterCreator`; without the bound it hangs past 30 s).
 
 ### Majorsilence.Forms
@@ -320,8 +320,10 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - Search covers torrent names only, not the file names inside a torrent.
 - **Peer hints are new and only proven offline** (a test resolves metadata from a hinted seeder with
   no DHT or tracker). Token-checked `announce_peer`s only reach a crawler whose port is reachable,
-  so behind a double NAT there are few hints, and their effect on the real index is unmeasured
-  (`LookupsWithHints` / `HintedLookupsResolved` on the service count it; not shown in the UI).
+  so behind a double NAT there are few hints: there, 3.0.2 indexed 1,627 and 2,161 an hour with them
+  (48 and 64 workers, 5 December) against 1,630 and 2,160-2,194 before them. With a reachable port
+  their effect is unmeasured (`LookupsWithHints` / `HintedLookupsResolved` on the service count it;
+  not shown in the UI).
 - Shares are re-hashed at every start.
 - Categories are a heuristic tuned on a small sample; "Hide adult" is not a safety filter.
 - The bounded engine shutdown is tested (a stalled disk, `BoundedShutdownTests`); the abandoned-lookup

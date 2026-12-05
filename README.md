@@ -116,8 +116,10 @@ These are options in `settings.json` (not on the Settings tab) and apply at the 
 with the connection count, lower `MaxHalfOpenConnections` first; the old behaviour is 32, 25, 64, and
 64, 12, 128 is the fast end (about three times the old rate, with the spin risk).
 
-The measurements above were taken before lookups were given peers from `announce_peer` (see "How
-search actually works").
+The table was measured before lookups were given peers from `announce_peer` (see "How search
+actually works"). With them, on 5 December, 3.0.2 indexed 1,627 an hour at the default and 2,161 at
+64/12 s/128, the same as without, so behind a double NAT (where few such announces arrive) they made
+no measurable difference.
 
 ### Keeping the index to a size
 
@@ -340,8 +342,8 @@ backend and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep 
 - **Metadata hit-rate.** Resolution relies on MonoTorrent finding peers for each hash. Peers that
   announce a torrent to the crawler are now handed to its lookup, but those announces only reach a
   crawler whose UDP port is reachable from outside, so behind a double NAT there are few of them.
-  The hints work in an offline test; how many more torrents they resolve on the real network hasn't
-  been measured.
+  The hints work in an offline test; behind a double NAT they made no measurable difference to the
+  rate (see "How fast the index grows"), and with a reachable port they haven't been measured.
 - **Intermittent DHT-thread spin under heavy lookups.** With 128 lookups at once every run on
   MonoTorrent 3.0.2 got stuck after about six minutes, and at 64 some did (two of eight); none did
   at the default 48. One thread sits at 100% of a core and memory runs several times higher than
@@ -354,9 +356,9 @@ backend and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep 
 - **MonoTorrent 3.9.0-alpha corrupts resumed downloads, so the app stays on 3.0.2.** In offline tests
   on 5 December 2026, 10 of 19 downloads that were paused or stopped and then resumed on the alpha
   reported themselves complete with blocks of zeros on disk; a re-check found the pieces bad. None of
-  18 did on 3.0.2, and downloads that were never interrupted were always intact. The app builds and
-  passes its tests on the alpha unchanged, so moving is a version change once a fixed release exists;
-  the pause test in `TransferTests.cs` is the one to watch.
+  18 did on 3.0.2, and downloads that were never interrupted were always intact. The app builds on
+  the alpha unchanged and its other tests pass there, so moving is a version change once a fixed
+  release exists; the pause test in `TransferTests.cs` is the one to watch, over several runs.
 - **An upload limit starves the peers it applies to.** In a loopback test, a seeder limited to
   200 KB/s sent bursts, the downloader then dropped the connection and came back 10-30 s later, so it
   averaged a few KB/s (on 3.0.2 and the alpha alike; the cause is inside MonoTorrent and not found).
