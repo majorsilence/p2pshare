@@ -20,7 +20,13 @@ public enum ObservationKind
     Sample,
 }
 
-public sealed record InfoHashObservation(NodeId InfoHash, ObservationKind Kind, IPEndPoint From, int? Port);
+/// <param name="Port">For an announce, the port the sender says it takes peer connections on.</param>
+/// <param name="TokenValid">
+/// For an announce, whether it carried a token this crawler gave the same address in a get_peers
+/// reply. That proves the sender really is at <paramref name="From"/> (a forged source address
+/// never sees the token), so only then is the sender worth connecting to as a peer.
+/// </param>
+public sealed record InfoHashObservation(NodeId InfoHash, ObservationKind Kind, IPEndPoint From, int? Port, bool TokenValid = false);
 
 /// <summary>
 /// A minimal, self-contained Mainline DHT (BEP 5) node whose purpose is not to find peers for
@@ -204,10 +210,10 @@ public sealed class DhtCrawler : IAsyncDisposable
         var lastSecretRotation = DateTime.UtcNow;
         while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
         {
+            // A token stays good for one rotation after it was handed out (5-10 minutes), as BEP 5 suggests.
             if (DateTime.UtcNow - lastSecretRotation > TimeSpan.FromMinutes(5))
             {
-                _previousTokenSecret = _tokenSecret;
-                _tokenSecret = RandomNumberGenerator.GetBytes(16);
+                RotateTokenSecret();
                 lastSecretRotation = DateTime.UtcNow;
             }
 
@@ -390,7 +396,9 @@ public sealed class DhtCrawler : IAsyncDisposable
                     if (args.TryGetValue("port", out var portVal) && portVal is BEncodedNumber portNum
                         && !(args.TryGetValue("implied_port", out var implied) && implied is BEncodedNumber { Number: 1 }))
                         port = (int)portNum.Number;
-                    RaiseObservation(new InfoHashObservation(announceHash, ObservationKind.AnnouncePeer, from, port));
+                    var tokenValid = args.TryGetValue("token", out var tokenVal) && tokenVal is BEncodedString token
+                        && IsOurToken(from.Address, token.Span);
+                    RaiseObservation(new InfoHashObservation(announceHash, ObservationKind.AnnouncePeer, from, port, tokenValid));
                 }
                 SendReply(from, transactionId, new BEncodedDictionary { { "id", SelfIdValue() } });
                 break;
@@ -540,10 +548,29 @@ public sealed class DhtCrawler : IAsyncDisposable
         }
     }
 
-    private BEncodedString MakeToken(IPAddress address)
+    private BEncodedString MakeToken(IPAddress address) => new(TokenFor(_tokenSecret, address));
+
+    /// <summary>True if <paramref name="token"/> is one we gave <paramref name="address"/>, with the current or the previous secret.</summary>
+    private bool IsOurToken(IPAddress address, ReadOnlySpan<byte> token)
     {
-        using var hmac = new HMACSHA1(_tokenSecret);
-        return new BEncodedString(hmac.ComputeHash(address.GetAddressBytes())[..8]);
+        if (token.Length != TokenLength) return false;
+        return CryptographicOperations.FixedTimeEquals(token, TokenFor(_tokenSecret, address))
+            || CryptographicOperations.FixedTimeEquals(token, TokenFor(_previousTokenSecret, address));
+    }
+
+    private const int TokenLength = 8;
+
+    private static byte[] TokenFor(byte[] secret, IPAddress address)
+    {
+        using var hmac = new HMACSHA1(secret);
+        return hmac.ComputeHash(address.GetAddressBytes())[..TokenLength];
+    }
+
+    /// <summary>Starts a new token secret, as the maintenance loop does every few minutes. For tests.</summary>
+    internal void RotateTokenSecret()
+    {
+        _previousTokenSecret = _tokenSecret;
+        _tokenSecret = RandomNumberGenerator.GetBytes(16);
     }
 
     private BEncodedString SelfIdValue() => new(_selfId.ToBytes());

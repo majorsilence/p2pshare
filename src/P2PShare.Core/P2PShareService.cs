@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Threading.Channels;
 using P2PShare.Core.Api;
 using P2PShare.Core.Dht;
@@ -69,6 +70,11 @@ public sealed class P2PShareService : IAsyncDisposable
     private readonly object _indexedLock = new();
     private readonly ConcurrentDictionary<string, int> _pendingSightings = new(StringComparer.OrdinalIgnoreCase);
 
+    // Peers that announced a torrent to the crawler, handed to its lookup so it need not find one.
+    private readonly PeerHints _peerHints = new();
+    private long _lookupsWithHints;
+    private long _hintedLookupsResolved;
+
     private readonly List<Task> _workers = new();
     private readonly bool _enableNetwork;
     private PortMapper? _portMapper;
@@ -108,6 +114,12 @@ public sealed class P2PShareService : IAsyncDisposable
     public long LookupsAttempted => Interlocked.Read(ref _lookupsAttempted);
     public long LookupsResolved => Interlocked.Read(ref _lookupsResolved);
     public int LookupsQueued => _resolutionQueue.Reader.Count;
+
+    /// <summary>Lookups that started with peers from an <c>announce_peer</c>, and how many of those found the metadata.</summary>
+    public long LookupsWithHints => Interlocked.Read(ref _lookupsWithHints);
+    public long HintedLookupsResolved => Interlocked.Read(ref _hintedLookupsResolved);
+
+    internal PeerHints PeerHints => _peerHints;
 
     /// <summary>The hashes waiting for a lookup; tests drain it, since no worker runs before <see cref="StartAsync"/>.</summary>
     internal ChannelReader<string> ResolutionQueue => _resolutionQueue.Reader;
@@ -395,6 +407,12 @@ public sealed class P2PShareService : IAsyncDisposable
         // Removed on purpose a little while ago: don't spend a lookup on putting it back.
         if (_pruned.Contains(hex)) return;
 
+        // Someone announcing the torrent has it, so the lookup can go straight to them. Only when
+        // the announce carried our token: otherwise the source address may be forged, and the
+        // lookup would be sent to connect to whoever the forger named.
+        if (observation is { Kind: ObservationKind.AnnouncePeer, TokenValid: true, Port: > 0 and <= 65535 })
+            _peerHints.Add(hex, new IPEndPoint(observation.From.Address, observation.Port.Value));
+
         if (_attempted.TryAdd(hex))
             _resolutionQueue.Writer.TryWrite(hex);
     }
@@ -598,7 +616,9 @@ public sealed class P2PShareService : IAsyncDisposable
     {
         Interlocked.Increment(ref _lookupsAttempted);
         var started = System.Diagnostics.Stopwatch.StartNew();
-        var metadata = await Engine.TryFetchMetadataAsync(hex, _lookupTimeout, token, LookupTrackers()).ConfigureAwait(false);
+        var hints = _peerHints.Get(hex);
+        if (hints.Count > 0) Interlocked.Increment(ref _lookupsWithHints);
+        var metadata = await Engine.TryFetchMetadataAsync(hex, _lookupTimeout, token, LookupTrackers(), hints).ConfigureAwait(false);
         // A lookup cut short by shutdown says nothing about how long lookups take.
         if (!token.IsCancellationRequested) LookupFinished?.Invoke(started.Elapsed, metadata is not null);
         if (metadata is null) return;
@@ -606,6 +626,8 @@ public sealed class P2PShareService : IAsyncDisposable
         var result = Index.UpsertResolved(metadata);
         lock (_indexedLock) _indexed.Add(hex);
         Interlocked.Increment(ref _lookupsResolved);
+        _peerHints.Remove(hex);
+        if (hints.Count > 0) Interlocked.Increment(ref _hintedLookupsResolved);
 
         Log($"Indexed \"{result.Name}\" ({FormatSize(result.TotalSize)}, {result.FileCount} file(s))");
         TorrentIndexed?.Invoke(result);

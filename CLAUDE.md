@@ -24,8 +24,12 @@ dotnet test
 ```
 
 Settings, the search database, and MonoTorrent's cache (fast-resume, DHT node cache) live under
-`~/.p2pshare/`; set `P2PSHARE_HOME` to put them somewhere else (use this to try things without
-touching real data). Downloaded/shared files default to `~/P2PShare Downloads/`.
+`~/.p2pshare/`. **Run the app, from any worktree or branch, on that default folder** so they all
+grow the one index (`instance.lock` lets one engine at a time use it). Don't point everyday runs
+at a scratch folder. Keep schema changes additive (`AddMissingColumns`), because a branch that
+changes the schema migrates the shared file for every other branch. `P2PSHARE_HOME` is for
+throwaway measurements (a clean index is needed to time lookups), tests, and a service that has
+its own folder. Downloaded/shared files default to `~/P2PShare Downloads/`.
 
 On Windows a running copy of the app locks its build output, so rebuilding the same configuration
 fails until it is closed.
@@ -48,11 +52,17 @@ on Windows.
     `find_node` random walks, and learns info-hashes two ways: by asking nodes for samples (BEP 51
     `sample_infohashes`, which works behind NAT) and by recording the info-hash in each
     `get_peers`/`announce_peer` query other nodes send it (which mostly needs a reachable UDP port).
+    An `announce_peer` is marked `TokenValid` only if it carries the token the crawler gave that
+    address in a `get_peers` reply (current or previous secret).
     This is deliberately a separate DHT implementation from MonoTorrent's own (see below).
   - `Engine/TorrentEngine.cs` — wrapper around `MonoTorrent.Client.ClientEngine`: metadata lookups
     (BEP 9) for hashes the crawler found, using peers from MonoTorrent's *own* DHT and optionally
     some trackers; real downloads; creating and seeding torrents from local files.
     `Engine/DownloadSource.cs` parses magnet / info-hash / `.torrent` input.
+  - `Engine/PeerHints.cs` — senders of token-checked `announce_peer`s, per torrent (8 newest, 30
+    minutes, 20,000 torrents). A lookup with hints lists `Net/HintTracker.cs`, a BEP 15 tracker on
+    127.0.0.1, as its only tracker; its announce is answered with the hinted peers. This is the one
+    public-API way to give a metadata-only lookup peers (see MonoTorrent below).
   - `Net/PortMapper.cs` — asks the router (UPnP / NAT-PMP, via Mono.Nat) to forward the crawler's
     UDP port, renews it, removes it on exit, and warns about double NAT / CGNAT.
   - `Net/TrackerList.cs` — built-in, user-editable tracker URLs. `Net/TrackerScraper.cs` — seeder
@@ -78,7 +88,8 @@ on Windows.
   - `Util/ExpiringSet.cs` — size-capped, time-limited "already tried" set.
   - `P2PShareService.cs` — the only class the UI talks to. Wires crawler → bounded-channel resolver
     worker pool → search index, runs the scrape loop and port mapper, and restores downloads and
-    shares on startup. A hash shed from the full queue (DropOldest) is removed from `_attempted`
+    shares on startup. A token-checked `announce_peer` for a torrent not yet indexed adds a peer hint,
+    which the worker passes to the lookup. A hash shed from the full queue (DropOldest) is removed from `_attempted`
     again via the channel's `itemDropped` callback, so it is queued anew when seen again.
     `PruneIndexAsync` runs two minutes after start and every ten minutes, and on "Prune now";
     pruned hashes go in `_pruned` for a week so they are not looked up again at once.
@@ -110,6 +121,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - **Never add trackers to a private torrent.**
 - **Everything from the network is untrusted.** Torrent names go through
   `SearchIndex.SanitizeName`; BEP 51 samples are only accepted from an address that was just asked.
+  A peer hint is only ever the *sender's own* address from a token-checked `announce_peer` (never an
+  address named inside a message), and `PeerHints` refuses loopback, multicast and port 0, so a
+  forged packet can't point lookups at someone else. `HintTracker` answers loopback only.
 - A sampled hash only proves a torrent exists, so it must not raise the "Seen" popularity count.
 - Bump `ContentClassifier.Version` when the classification rules change, so stored labels are redone.
 - A new database column goes in both `CREATE TABLE` and `AddMissingColumns`; `ReadResult` depends on
@@ -155,18 +169,34 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   ~2,200 but spun once in two 30-minute runs (README, "How fast the index grows"). Re-measure with
   a throwaway console harness and a temporary `P2PSHARE_HOME` (never the real data folder), 8+
   minutes per setting, discarding the first two; single runs vary ±30%.
-- **Intermittent DHT-thread spin.** With 128 lookups at once the engine twice went to 100% of one core
-  with memory climbing and `Dispose()` never returning; 4 of ~20 runs at 64-128 spun in all (one at 64,
-  about 12 minutes into a 30-minute run; lookups kept working), none at 48 (one 30-minute run).
-  Runs that spin have much higher memory (400-550 MB against ~100 MB) from early on. A ClrMD stack of the spinning thread (the process was
-  attached from a second one, ClrMD 3.1 from the local NuGet cache) showed MonoTorrent's own DHT
-  message-loop thread (`MainLoop.Loop` → `MessageLoop.ReceiveMessage` → `DhtEngine.SendQueryAsync` →
-  `GetPeersTask.ExecuteAsync` → `SendQueryAsync` → `ObjectEqualityComparer.Equals`) inside one long
-  synchronous continuation chain: the single DHT thread is saturated by the iterative `get_peers`
-  tasks the concurrent lookups start. It is inside MonoTorrent 3.0.2, not our code; lowering the
-  concurrency is the only mitigation found. `AppSettings.MaxLookupWorkers` caps workers at 64, and
-  `TorrentEngine.DisposeAsync` and `Program.cs` bound the shutdown (8 s for the engine, 30 s for the
-  host) so a spinning engine can't keep the window's process alive.
+- **DHT-thread spin.** On 3.0.2, 128 lookups with 256 half-open spun in all three runs, about six
+  minutes in: one thread at ~100% of a core, memory 550-575 MB, shutdown hitting its limit. At 64
+  workers 2 of 8 runs spun; at 48 none (two runs). (Earlier spin hunts labelled "128" were capped at
+  64 by `MaxLookupWorkers`: check the harness's max in-flight count, not its arguments.) ClrMD stacks
+  (attached from a second process, ClrMD 3.1 from the local NuGet cache) always show MonoTorrent's
+  single static DHT `MainLoop` thread: `MessageLoop.ReceiveMessage` → `SendQueryAsync` →
+  `GetPeersTask.ExecuteAsync` → `SendQueryAsync` → `ObjectEqualityComparer.Equals`. Awaits resume
+  inline there (the loop is the SynchronizationContext and its `TaskCompletionSource`s don't use
+  `RunContinuationsAsynchronously`), every search's logic runs on that one thread, a `GetPeersTask`
+  has no cap on queries in flight, and pending queries are keyed by a 2-byte transaction id in a
+  `Dictionary<BEncodedValue,…>`. `BEncodedString.GetHashCode` of 2 bytes gives 256 distinct values,
+  measured at ~700 ns per lookup against ~30 ns. Likely a feedback loop (slower thread → timeouts and
+  retries → more pending queries) rather than one bug; not proven. **MonoTorrent 3.9.0-alpha (June
+  2026) did not spin** in two 15-minute runs at 128/12 s/256 with identical code: CPU ~1.5% against
+  ~7%, memory ~225 MB, 5,400-6,400 indexed an hour against ~4,500. Only lookups were tried on it.
+  `AppSettings.MaxLookupWorkers` caps workers at 64, and `TorrentEngine.DisposeAsync` and
+  `Program.cs` bound the shutdown (8 s for the engine, 30 s for the host) so a spinning engine can't
+  keep the window's process alive.
+- **A magnet link's trackers are one tier**: a lookup announces to one of them, chosen at random, and
+  to another only if that fails (seen offline with two loopback trackers). So a tracker added beside
+  others is used only sometimes; that is why a hinted lookup lists the hint tracker alone.
+- **A metadata-only lookup can't be given peers.** `DownloadMetadataAsync` uses the internal
+  `StartAsync(metadataOnly: true)` on a private manager. A manager from `AddAsync(magnet)` + public
+  `StartAsync()` switches to downloading the files as soon as the metadata arrives, and is a public
+  torrent (listed, announced). Peers reach a lookup only through a tracker or the DHT, hence
+  `HintTracker`.
+- MonoTorrent's own DHT does answer `get_peers` and store `announce_peer`s, but keeps them internal
+  (`DhtEngine.Torrents`, `TokenManager`); the public `PeersFound` event is only for its own searches.
 - It won't unregister a manager that is still running, throws on adding the same torrent twice, and
   `StopAllAsync` can throw while a torrent is still starting or hashing.
 
@@ -246,17 +276,19 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - **Seeder counts go stale in a large index.** One batch of 70 every 15 seconds means a full pass
   over 66,000 rows takes about four hours, far longer than the 30-minute refresh age.
 - Search covers torrent names only, not the file names inside a torrent.
-- The address in `announce_peer` isn't passed to the engine as a peer hint, which would resolve more
-  torrents.
+- **Peer hints are new and only proven offline** (a test resolves metadata from a hinted seeder with
+  no DHT or tracker). Token-checked `announce_peer`s only reach a crawler whose port is reachable,
+  so behind a double NAT there are few hints, and their effect on the real index is unmeasured
+  (`LookupsWithHints` / `HintedLookupsResolved` on the service count it; not shown in the UI).
 - Shares are re-hashed at every start.
 - Categories are a heuristic tuned on a small sample; "Hide adult" is not a safety filter.
 - The shutdown-hang fix and the bounded engine shutdown have no automated test.
 - **The lookup settings (workers, timeout, connection limits) are not on the Settings tab**, and the
-  DHT-thread spin described under MonoTorrent above has no fix (a newer MonoTorrent might; 3.0.2 is
-  the version in use).
-- Lookups ask up to four trackers each, so at ~4 lookups a second the six built-in trackers see about
-  three announces a second apiece (it was about one). Consider fewer trackers per lookup if that is a
-  concern.
+  DHT-thread spin described under MonoTorrent above has no fix in 3.0.2, the version in use. The
+  3.9.0-alpha didn't spin in two runs; moving to it needs downloads and sharing tried on it too.
+- Each lookup is given up to four trackers but announces to one (one tier, see MonoTorrent above), so
+  at ~4 lookups a second each of the six built-in trackers sees a lookup every second or two (a start
+  and a stop announce each).
 - Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
   `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client

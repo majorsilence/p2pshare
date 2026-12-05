@@ -91,17 +91,27 @@ public sealed class TorrentEngine : IAsyncDisposable
     /// Many info-hashes seen circulating on the DHT will have few or no reachable peers by the
     /// time we look - that failure is expected and simply means nothing useful to index.
     /// </summary>
+    /// <param name="trackers">Public trackers to ask for peers. MonoTorrent puts a magnet link's
+    /// trackers in one tier, so a lookup announces to one of them (chosen at random), and to the
+    /// next only if that one fails.</param>
+    /// <param name="peerHints">Peers already known to have the torrent. They reach MonoTorrent
+    /// through <see cref="HintTracker"/>, which then is the lookup's only tracker: in a shared tier
+    /// it would be picked only now and then. MonoTorrent's DHT still searches as usual.</param>
     public async Task<FetchedMetadata?> TryFetchMetadataAsync(
-        string infoHashHex, TimeSpan timeout, CancellationToken token, IReadOnlyList<string>? trackers = null)
+        string infoHashHex, TimeSpan timeout, CancellationToken token, IReadOnlyList<string>? trackers = null,
+        IReadOnlyList<IPEndPoint>? peerHints = null)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
         cts.CancelAfter(timeout);
+        var hintTracker = peerHints is { Count: > 0 } ? GetHintTracker() : null;
+        using var offer = hintTracker?.Offer(infoHashHex, peerHints!);
         try
         {
             // Trackers, where given, are one more place to find peers for a hash the DHT alone
             // often can't.
-            var magnet = new MagnetLink(
-                InfoHash.FromHex(infoHashHex), null, trackers is { Count: > 0 } ? trackers.ToList() : null, null, null);
+            IList<string>? announce = hintTracker is not null ? new List<string> { hintTracker.Url }
+                : trackers is { Count: > 0 } ? trackers.ToList() : null;
+            var magnet = new MagnetLink(InfoHash.FromHex(infoHashHex), null, announce, null, null);
             // MonoTorrent does not always return promptly when this token is cancelled (a lookup that
             // has found peers can take a very long time to wind down, or never do so). Waiting on it
             // directly would pin a worker - and block shutdown - so stop waiting at the deadline and
@@ -133,6 +143,24 @@ public sealed class TorrentEngine : IAsyncDisposable
     }
 
     private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(8);
+
+    // Opened on the first lookup that has hints, so an engine that never gets any opens no socket.
+    private HintTracker? _hintTracker;
+    private readonly object _hintTrackerLock = new();
+    private bool _disposed;
+
+    private HintTracker? GetHintTracker()
+    {
+        lock (_hintTrackerLock)
+        {
+            if (_disposed) return null;
+            try { return _hintTracker ??= new HintTracker(); }
+            catch (Exception) { return null; } // no loopback socket: look up without the hints
+        }
+    }
+
+    /// <summary>Times a lookup announced to <see cref="HintTracker"/> and was given at least one peer.</summary>
+    public long HintedAnnounces => _hintTracker?.AnnouncesAnswered ?? 0;
 
     private int _abandonedLookups;
 
@@ -344,5 +372,13 @@ public sealed class TorrentEngine : IAsyncDisposable
 
         try { await Task.Run(_engine.Dispose).WaitAsync(ShutdownGrace).ConfigureAwait(false); }
         catch (Exception) { }
+
+        HintTracker? hintTracker;
+        lock (_hintTrackerLock)
+        {
+            _disposed = true;
+            hintTracker = _hintTracker;
+        }
+        if (hintTracker is not null) await hintTracker.DisposeAsync().ConfigureAwait(false);
     }
 }
