@@ -104,8 +104,11 @@ What the measurements showed:
   limit). At 64 lookups, two of eight runs did the same. The default (48) ran 30 minutes without it.
   More than 64 lookups at once is not accepted.
 - The pre-release MonoTorrent 3.9.0-alpha (June 2026) did not get stuck in two 15-minute runs at 128
-  lookups, used about 1.5% CPU against 7%, and indexed more with the same code (last row). It is an
-  alpha and only lookups were tried with it, so the app still uses 3.0.2.
+  lookups, used about 1.5% CPU against 7%, and indexed more with the same code (last row).
+  Measured again on 5 December (10-minute runs, with peer hints): 2,740 an hour at 48/12 s/96
+  against 1,627 on 3.0.2, 4,104 at 64/12 s/128 against 2,161, and 6,717 at 128/12 s/256, with less
+  than half the memory and no spin. The app still uses 3.0.2, because in offline tests the alpha
+  corrupted downloads that had been paused or stopped and then resumed (see the limitations below).
 
 These are options in `settings.json` (not on the Settings tab) and apply at the next start:
 `LookupWorkers` (1-64), `LookupTimeoutSeconds` (5-120), `MaxHalfOpenConnections` and
@@ -322,8 +325,11 @@ The suite needs no network. `DhtCrawler` is exercised by sending it hand-built K
 loopback (ping, `find_node`, `get_peers`, `announce_peer`, plus garbage and malformed input), the
 search index against hostile query/name input, concurrent writers and a database created by the
 first release, and `P2PShareService` end to end with DHT/UPnP/LAN discovery switched off
-(`enableNetwork: false`). The UI tests build every tab on the offscreen backend and render it to a
-PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
+(`enableNetwork: false`). Real transfers run between two such services on loopback, which find each
+other through a fake tracker: a shared folder downloaded from its magnet link and compared byte for
+byte, remove and add again, pause and resume, a half-finished download carried through a restart,
+and shutdown giving up on a disk that never answers. The UI tests build every tab on the offscreen
+backend and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
 
 ## Known limitations / next steps
 
@@ -343,8 +349,17 @@ PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
   stack dump shows MonoTorrent's own DHT thread, which runs every peer search, stuck in a long chain
   of `GetPeersTask` / `SendQueryAsync` continuations. One measured contributor: it looks up pending
   queries by a 2-byte transaction id whose hash takes only 256 values, which makes each lookup there
-  about 25 times slower than it should be. The 3.9.0-alpha pre-release didn't get stuck in two runs
-  at 128 (see "How fast the index grows"). Lower `LookupWorkers` if you see it.
+  about 25 times slower than it should be. The 3.9.0-alpha pre-release didn't get stuck (see "How
+  fast the index grows") but can't be used yet (next point). Lower `LookupWorkers` if you see it.
+- **MonoTorrent 3.9.0-alpha corrupts resumed downloads, so the app stays on 3.0.2.** In offline tests
+  on 5 December 2026, 10 of 19 downloads that were paused or stopped and then resumed on the alpha
+  reported themselves complete with blocks of zeros on disk; a re-check found the pieces bad. None of
+  18 did on 3.0.2, and downloads that were never interrupted were always intact. The app builds and
+  passes its tests on the alpha unchanged, so moving is a version change once a fixed release exists;
+  the pause test in `TransferTests.cs` is the one to watch.
+- **An upload limit starves the peers it applies to.** In a loopback test, a seeder limited to
+  200 KB/s sent bursts, the downloader then dropped the connection and came back 10-30 s later, so it
+  averaged a few KB/s (on 3.0.2 and the alpha alike; the cause is inside MonoTorrent and not found).
 - **Shares are re-hashed at every start.** A resumed share rebuilds its `.torrent` from the files;
   large libraries should reuse the cached one when sizes and timestamps still match.
 - **Search covers torrent names only**, not the file names inside a torrent.

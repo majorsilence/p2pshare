@@ -47,8 +47,18 @@ public sealed class TorrentEngine : IAsyncDisposable
     private readonly ClientEngine _engine;
     private readonly HashSet<string> _seedOnlyInfoHashes = new();
 
-    public TorrentEngine(EngineOptions options)
+    public TorrentEngine(EngineOptions options) : this(options, factories: null, shutdownGrace: null)
     {
+    }
+
+    /// <summary>
+    /// For tests: <paramref name="factories"/> replaces MonoTorrent's parts (a disk that never
+    /// answers, say), and <paramref name="shutdownGrace"/> is how long <see cref="DisposeAsync"/>
+    /// waits on each of its two steps.
+    /// </summary>
+    internal TorrentEngine(EngineOptions options, Factories? factories, TimeSpan? shutdownGrace)
+    {
+        _shutdownGrace = shutdownGrace ?? DefaultShutdownGrace;
         Directory.CreateDirectory(options.DownloadsDirectory);
         Directory.CreateDirectory(options.CacheDirectory);
 
@@ -73,7 +83,7 @@ public sealed class TorrentEngine : IAsyncDisposable
             MaximumUploadRate = options.MaximumUploadRateBytesPerSecond,
         }.ToSettings();
 
-        _engine = new ClientEngine(settings);
+        _engine = factories is null ? new ClientEngine(settings) : new ClientEngine(settings, factories);
         DownloadsDirectory = options.DownloadsDirectory;
     }
 
@@ -142,7 +152,8 @@ public sealed class TorrentEngine : IAsyncDisposable
         }
     }
 
-    private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan DefaultShutdownGrace = TimeSpan.FromSeconds(8);
+    private readonly TimeSpan _shutdownGrace;
 
     // Opened on the first lookup that has hints, so an engine that never gets any opens no socket.
     private HintTracker? _hintTracker;
@@ -367,10 +378,10 @@ public sealed class TorrentEngine : IAsyncDisposable
         // window straight away. We're shutting down regardless, so never let that escape.
         // Both calls are bounded: a measurement run with 128 lookups at once never finished
         // shutting down (one thread spun at 100% for a day), and the app's exit waits for this.
-        try { await _engine.StopAllAsync(TimeSpan.FromSeconds(5)).WaitAsync(ShutdownGrace).ConfigureAwait(false); }
+        try { await _engine.StopAllAsync(TimeSpan.FromSeconds(5)).WaitAsync(_shutdownGrace).ConfigureAwait(false); }
         catch (Exception) { }
 
-        try { await Task.Run(_engine.Dispose).WaitAsync(ShutdownGrace).ConfigureAwait(false); }
+        try { await Task.Run(_engine.Dispose).WaitAsync(_shutdownGrace).ConfigureAwait(false); }
         catch (Exception) { }
 
         HintTracker? hintTracker;

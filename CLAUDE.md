@@ -8,7 +8,9 @@ read that first for the "how search actually works" section.
 
 The MVP is built, has an offline test suite and CI, and runs against the real public network on
 Windows: the crawler joins the DHT, the search index fills and tracker seeder counts appear. A real
-download completing end-to-end has still not been confirmed — see "Tested on a real network" below.
+download completing end-to-end on the public network has still not been confirmed — see "Tested on
+a real network" below. Between two offline services on loopback, downloads (magnet and `.torrent`),
+sharing, remove, pause/resume and restart are tested byte for byte.
 
 ## Build / run / test
 
@@ -37,7 +39,12 @@ fails until it is closed.
 **Tests must stay offline** — no public DHT, real tracker or real router. Use
 `new P2PShareService(settings, enableNetwork: false)`, give `DhtCrawler` an empty bootstrap list,
 bind port 0, and use the loopback fakes (`FakeTrackers.cs`, the fake NAT device in
-`PortMapperTests.cs`). Both `src` projects expose internals to their test project. The UI tests
+`PortMapperTests.cs`). `enableNetwork: false` does not stop tracker announces, and `AppSettings`'
+default tracker list is the public one, so a test that adds a download or share sets `Trackers`
+(several older tests don't yet, and do announce to the public trackers). Real transfers run between
+two offline services that find each other through `FakeUdpTracker`, which answers announces
+(`TransferTests.cs`); `TorrentEngine`'s internal constructor takes MonoTorrent `Factories` (a disk
+that stalls, say) and the shutdown grace. Both `src` projects expose internals to their test project. The UI tests
 render the real forms on Majorsilence.Forms' headless backend; set `P2PSHARE_UI_SNAPSHOTS` to a
 folder to keep the PNGs. The service tests start the real service (`ServiceHost.Build`) on
 `127.0.0.1:0` over an offline engine and connect a `RemoteClient` to it. CI
@@ -182,11 +189,37 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   `Dictionary<BEncodedValue,…>`. `BEncodedString.GetHashCode` of 2 bytes gives 256 distinct values,
   measured at ~700 ns per lookup against ~30 ns. Likely a feedback loop (slower thread → timeouts and
   retries → more pending queries) rather than one bug; not proven. **MonoTorrent 3.9.0-alpha (June
-  2026) did not spin** in two 15-minute runs at 128/12 s/256 with identical code: CPU ~1.5% against
-  ~7%, memory ~225 MB, 5,400-6,400 indexed an hour against ~4,500. Only lookups were tried on it.
+  2026) did not spin** (see the next point for why the app still can't use it). With identical code
+  at 128/12 s/256 it ran at CPU ~1.5% against ~7%, memory ~225 MB, 5,400-6,400 indexed an hour
+  against ~4,500 (two 15-minute runs, 3 December). Re-measured 5 December with peer hints, 10-minute
+  runs, same day: 48/12/96 gave 2,740/h on the alpha against 1,627 on 3.0.2 (132 against 281 MB);
+  64/12/128 gave 4,104 against 2,161 (135 against 456 MB); 128/12/256 on the alpha (cap lifted,
+  128 in flight) 6,717/h, 213 MB, no spin in any run. About one lookup in 5.4 resolves on the alpha,
+  one in 9 on 3.0.2. One alpha run took 25 s to shut down (lookups outlived their 5 s grace); the
+  others 0.3 s. On the alpha, 64 workers would be a safe default and the cap could rise; not on 3.0.2.
   `AppSettings.MaxLookupWorkers` caps workers at 64, and `TorrentEngine.DisposeAsync` and
   `Program.cs` bound the shutdown (8 s for the engine, 30 s for the host) so a spinning engine can't
   keep the window's process alive.
+- **Stay on MonoTorrent 3.0.2: 3.9.0-alpha.unstable.rev0000 corrupts resumed downloads.** Checked
+  5 December 2026 with two offline services on loopback (`TransferTests.cs`). A download that was
+  paused, or stopped, and then resumed reached Seeding at 100% with whole 16 KB blocks still zeros on
+  disk: 10 of 19 such downloads on the alpha (1-6 blocks each), 0 of 18 on 3.0.2. The zeros were
+  still there after shutdown, and a re-check without fast-resume put the torrent back to 93.5-96.8%,
+  so MonoTorrent had marked pieces done that were never written. It depends on timing: all of the
+  corrupted ones ran while other transfers were going in the same process, and one such batch lost
+  data in 6 of 6 while another lost it in 1 of 8; alone, 0 of 2. Never-interrupted downloads (29
+  checked) were always intact, including with 40 lookups running in the same engine.
+  `PauseAndResumeTests` runs three paused downloads side by side and compares the bytes; on the alpha
+  it failed in 2 of 3 full core runs (a single paused download had caught it in 0 of 3), so run the
+  core tests several times before trusting a newer MonoTorrent. rev0000 is the newest on NuGet as of
+  that date. Once, the alpha also still held a just-finished file open for writing, so a plain
+  `File.ReadAllBytes` of it failed with a sharing violation (3.0.2 never did; the tests read with
+  `FileShare.ReadWrite`). The alpha also starts downloading a magnet link's files ~10 s after its
+  metadata arrives: it closes the connection that delivered it and retries that peer only after
+  10 s (the loopback folder download took 11-13 s against 0.9 s on 3.0.2). Its API is otherwise
+  compatible: the solution built with no changes and 0 warnings, and the 400 tests there were before
+  `TransferTests.cs` all passed on it. The only test-visible change: `IPieceWriter` gains
+  `CreateAsync`, `GetLengthAsync` and `SetLengthAsync` (`BoundedShutdownTests`' fake disk).
 - **A magnet link's trackers are one tier**: a lookup announces to one of them, chosen at random, and
   to another only if that fails (seen offline with two loopback trackers). So a tracker added beside
   others is used only sometimes; that is why a hinted lookup lists the hint tracker alone.
@@ -199,6 +232,14 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   (`DhtEngine.Torrents`, `TokenManager`); the public `PeersFound` event is only for its own searches.
 - It won't unregister a manager that is still running, throws on adding the same torrent twice, and
   `StopAllAsync` can throw while a torrent is still starting or hashing.
+- **An upload limit starves the peer it limits** (3.0.2 and the alpha alike, loopback test, cause not
+  found). With the seeder at `MaxUploadKBps` 200, the downloader got bursts of ~200 KB, after which
+  its side closed the connection, and retried the seeder 10 s, then 30 s later: a few KB/s on average.
+  MonoTorrent logs only "Closing connection". After a connection closes it retries that peer after
+  10 s, then 30 s. The loopback tests avoid rate limits for this reason.
+- Stopping a torrent closes its files; if the disk never answers, stopping never finishes, and only
+  the bound in `TorrentEngine.DisposeAsync` gets the app out (`BoundedShutdownTests` stalls a
+  `IPieceWriter` from `Factories.WithPieceWriterCreator`; without the bound it hangs past 30 s).
 
 ### Majorsilence.Forms
 
@@ -247,7 +288,8 @@ reachable from outside):
 Not yet confirmed — try these when you can:
 
 - A real download finishing and producing a good file. The furthest seen: a 2.8 GB ISO with 58% of
-  its pieces verified when the app was closed (it had restarted by itself after a relaunch).
+  its pieces verified when the app was closed (it had restarted by itself after a relaunch). On
+  loopback, between two offline services, downloads finish byte for byte (`TransferTests.cs`).
 - Another machine downloading something shared from this app.
 - HTTP tracker scrapes against a real tracker (only tested against a fake).
 - The desktop window on Linux or macOS against real traffic.
@@ -282,10 +324,15 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   (`LookupsWithHints` / `HintedLookupsResolved` on the service count it; not shown in the UI).
 - Shares are re-hashed at every start.
 - Categories are a heuristic tuned on a small sample; "Hide adult" is not a safety filter.
-- The shutdown-hang fix and the bounded engine shutdown have no automated test.
+- The bounded engine shutdown is tested (a stalled disk, `BoundedShutdownTests`); the abandoned-lookup
+  path in `TryFetchMetadataAsync` and the 30 s host bound in `Program.cs` are not.
 - **The lookup settings (workers, timeout, connection limits) are not on the Settings tab**, and the
   DHT-thread spin described under MonoTorrent above has no fix in 3.0.2, the version in use. The
-  3.9.0-alpha didn't spin in two runs; moving to it needs downloads and sharing tried on it too.
+  3.9.0-alpha doesn't spin but corrupts resumed downloads (MonoTorrent above), so it can't be used yet.
+- Offline tests that keep the default tracker list (`ServiceTests`, `EngineTrackerTests`' service
+  tests, `PruningTests`, and the service tests through `RunningService`) announce their shares and
+  magnets to the public trackers, against the rule above. Their run times also vary a lot (one took
+  45 s once and under 6 s in other runs), possibly because of it.
 - Each lookup is given up to four trackers but announces to one (one tier, see MonoTorrent above), so
   at ~4 lookups a second each of the six built-in trackers sees a lookup every second or two (a start
   and a stop announce each).
