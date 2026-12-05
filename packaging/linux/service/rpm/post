@@ -1,0 +1,23 @@
+# p2pshare-service %post ($1 = 1 on first install, 2 or more on upgrade).
+# The service user's home: settings, index and token in .p2pshare, downloads beside it.
+install -d -o p2pshare -g p2pshare -m 0750 /var/lib/p2pshare
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+fi
+
+if [ "$1" -eq 1 ]; then
+    # First install: start it now and with the machine. An upgrade is restarted in %postun.
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl enable p2pshare.service || :
+    fi
+    if [ -d /run/systemd/system ]; then
+        if systemctl start p2pshare.service; then
+            echo "P2PShare service started; it listens on http://127.0.0.1:6980."
+            echo "Its token, for P2PShare --connect: sudo cat /var/lib/p2pshare/.p2pshare/service-token"
+        else
+            echo "p2pshare.service did not start; see: journalctl -u p2pshare" >&2
+        fi
+    fi
+fi
+exit 0

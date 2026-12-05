@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Info.plist for P2PShare.app; packaging/macos/build-dmg.sh fills in the version. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>P2PShare</string>
+  <key>CFBundleDisplayName</key>
+  <string>P2PShare</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.github.majorsilence.p2pshare</string>
+  <key>CFBundleExecutable</key>
+  <string>P2PShare.Desktop</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@NUMERIC_VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@NUMERIC_VERSION@</string>
+  <key>CFBundleGetInfoString</key>
+  <string>P2PShare @VERSION@</string>
+  <!-- The .NET runtime and the native libraries it ships are built for macOS 12 and later. -->
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.utilities</string>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>

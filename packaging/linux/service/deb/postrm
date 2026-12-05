@@ -1,0 +1,17 @@
+#!/bin/sh
+# p2pshare-service: forget the removed unit.
+#
+# /var/lib/p2pshare (the search index, the token and anything downloaded) and the p2pshare user
+# stay, even on purge, because downloaded files live there. To remove them as well:
+#   sudo rm -rf /var/lib/p2pshare && sudo userdel p2pshare
+set -e
+
+case "$1" in
+    remove|purge)
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts the P2PShare window installed by the p2pshare package.
+exec /opt/p2pshare/desktop/P2PShare.Desktop "$@"

@@ -1,10 +1,14 @@
-# systemd unit for the headless engine. Untested on a real Linux machine; see README "Running headless".
+# systemd unit for the headless engine. See README "Running headless".
 #
-#   sudo useradd --system --create-home --home-dir /var/lib/p2pshare p2pshare
-#   sudo install -d /opt/p2pshare && sudo cp -r publish/* /opt/p2pshare/
+# The p2pshare-service .deb and .rpm packages install this unit, create the p2pshare user and
+# enable the service; nothing below is needed then. By hand, from an unpacked release zip
+# (or `dotnet publish src/P2PShare.Service -c Release -r linux-x64 --self-contained -o service`):
+#
+#   sudo useradd --system --user-group --home-dir /var/lib/p2pshare --create-home --shell /usr/sbin/nologin p2pshare
+#   sudo install -d /opt/p2pshare/service && sudo cp -r service/* /opt/p2pshare/service/
 #   sudo cp deploy/p2pshare.service /etc/systemd/system/
 #   sudo systemctl enable --now p2pshare
-#   sudo -u p2pshare env P2PSHARE_HOME=/var/lib/p2pshare /opt/p2pshare/P2PShare.Service --print-token
+#   sudo cat /var/lib/p2pshare/.p2pshare/service-token
 [Unit]
 Description=P2PShare headless engine (DHT search index, downloads and shares)
 After=network-online.target
@@ -13,12 +17,12 @@ Wants=network-online.target
 [Service]
 # The host tells systemd when the API is up.
 Type=notify
-ExecStart=/opt/p2pshare/P2PShare.Service
+ExecStart=/opt/p2pshare/service/P2PShare.Service
 User=p2pshare
 Group=p2pshare
 
 # Data, the search index and the token live here; downloads default to "P2PShare Downloads" in the
-# same folder (the service user's home). Change DownloadsDirectory in settings.json to move them.
+# service user's home, /var/lib/p2pshare. Change DownloadsDirectory in settings.json to move them.
 Environment=P2PSHARE_HOME=/var/lib/p2pshare/.p2pshare
 # Loopback only. Put https in front of it (or listen with a certificate) before changing this.
 Environment=P2PSHARE_URLS=http://127.0.0.1:6980

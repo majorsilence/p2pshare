@@ -1,0 +1,68 @@
+# nfpm config for the window package, p2pshare (.deb and .rpm).
+# Run by packaging/linux/build-packages.sh, which sets VERSION, ARCH and MAINTAINER and fills in
+# ${PUBLISH_DIR}.
+name: p2pshare
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: net
+priority: optional
+maintainer: ${MAINTAINER}
+vendor: P2PShare
+homepage: https://github.com/majorsilence/p2pshare
+description: |-
+  File sharing with search powered by the BitTorrent DHT
+  P2PShare is a file-sharing client in the spirit of Napster, Kazaa and eMule.
+  Search comes from a local index it builds by crawling the BitTorrent
+  mainline DHT; there is no central server. It downloads and shares files over
+  BitTorrent, and can also control a P2PShare service running elsewhere.
+
+contents:
+  - dst: /opt/p2pshare
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${PUBLISH_DIR}/desktop
+    dst: /opt/p2pshare/desktop
+    type: tree
+  - src: packaging/linux/p2pshare
+    dst: /usr/bin/p2pshare
+    file_info:
+      mode: 0755
+  - src: packaging/linux/p2pshare.desktop
+    dst: /usr/share/applications/p2pshare.desktop
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libc6
+      - libgcc-s1 | libgcc1
+      - libstdc++6
+      - libssl3t64 | libssl3 | libssl1.1
+      - ca-certificates
+      # Avalonia's X11 backend; Skia brings its own rendering.
+      - libx11-6
+      - libice6
+      - libsm6
+      - libfontconfig1
+    recommends:
+      # .NET needs ICU for culture-aware text. Every desktop install has one of these; the
+      # package names carry the version, so this is a recommendation rather than a hard
+      # dependency that would refuse to install on a release newer than this list.
+      - libicu78 | libicu77 | libicu76 | libicu75 | libicu74 | libicu73 | libicu72 | libicu71 | libicu70
+  rpm:
+    depends:
+      - glibc
+      - libgcc
+      - libstdc++
+      - openssl-libs
+      - ca-certificates
+      - libicu
+      - libX11
+      - libICE
+      - libSM
+      - fontconfig

@@ -217,12 +217,20 @@ tests/
   P2PShare.Desktop.Tests/     UI smoke tests on Majorsilence.Forms' offscreen (headless) backend
   P2PShare.Service.Tests/     The headless service on a loopback port, with a remote client talking to it
 deploy/
-  p2pshare.service            Sample systemd unit
+  p2pshare.service            systemd unit (installed by the p2pshare-service package)
+packaging/                    Release packaging, run by .github/workflows/release.yml
+  publish.sh                  Self-contained publish of the window and the service, and the zip
+  linux/                      .deb and .rpm (nfpm configs, maintainer scripts, .desktop entry)
+  macos/                      P2PShare.app and the .dmg
+  windows/                    Inno Setup installer, install-service.ps1 / uninstall-service.ps1
 ```
 
 ## Running it
 
-Requires the .NET 10 SDK.
+Ready-made packages for Windows, macOS and Linux are attached to each
+[GitHub release](https://github.com/majorsilence/p2pshare/releases); they bring their own .NET
+runtime. See [Releases and packages](#releases-and-packages) for what each one installs. To run it
+from source instead, you need the .NET 10 SDK.
 
 ```bash
 dotnet build
@@ -253,7 +261,10 @@ dotnet publish src/P2PShare.Service -c Release -o publish  # what a systemd or W
 ```
 
 The published folder needs the .NET 10 ASP.NET Core runtime on the machine it runs on; add
-`--self-contained -r linux-x64` (or `win-x64`) to bring the runtime with it.
+`--self-contained -r linux-x64` (or `win-x64`) to bring the runtime with it. The release packages
+set the service up for you: on Linux the `p2pshare-service` .deb or .rpm, on Windows the
+installer's "Run the engine as a Windows service" option (or `service\install-service.ps1` from
+the zip). See [Releases and packages](#releases-and-packages).
 
 - **A window on the same machine finds it by itself.** The service leaves its address in its data
   folder, and a window started there connects to it (the status bar says "Connected to ..."; the
@@ -281,27 +292,40 @@ The published folder needs the .NET 10 ASP.NET Core runtime on the machine it ru
   instead of opening it. A `.torrent` file picked in the window is uploaded. The service refuses to
   treat a path as a download, so a caller can't probe which files exist on it.
 - **On Linux**, `deploy/p2pshare.service` is a systemd unit (`Type=notify`, its own user, nothing
-  outside its data folder writable); the commands to install it are at the top of the file.
-- **On Windows**, from an administrator PowerShell, after publishing to `C:\Program Files\P2PShare`:
+  outside its data folder writable). The `p2pshare-service` package installs it; to install it by
+  hand, the commands are at the top of the file.
+- **On Windows**, from an administrator PowerShell, after publishing to
+  `C:\Program Files\P2PShare\service` (the installer puts it there):
 
   ```powershell
   New-Service -Name P2PShare -DisplayName "P2PShare" -StartupType Automatic `
-    -BinaryPathName '"C:\Program Files\P2PShare\P2PShare.Service.exe"'
+    -BinaryPathName '"C:\Program Files\P2PShare\service\P2PShare.Service.exe"'
   # Where it keeps its data (a service doesn't have a normal user profile):
   Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\P2PShare -Name Environment `
     -Type MultiString -Value @('P2PSHARE_HOME=C:\ProgramData\P2PShare')
   Start-Service P2PShare
   ```
 
-  Then read the token with `$env:P2PSHARE_HOME='C:\ProgramData\P2PShare'; & 'C:\Program
-  Files\P2PShare\P2PShare.Service.exe' --print-token`. It writes its activity log to the console, which
-  under systemd is the journal (a line for each torrent indexed is only there at debug level, to
-  keep it readable); under the Windows service host only warnings and errors reach the event log
-  unless the log level is raised in its configuration. The window's Network tab shows the full log.
+  `packaging/windows/install-service.ps1` (in the zip and the installed `service` folder) runs these
+  commands and does three more things: it lets only SYSTEM and Administrators into the data folder
+  (anyone can read a new folder in ProgramData, and the token is kept there), it sends downloads to
+  `C:\Users\Public\Downloads\P2PShare` (the default, the service account's profile, is inside
+  `C:\Windows\System32`), and it restarts the service if it fails. Then read the token from an
+  administrator PowerShell with `Get-Content C:\ProgramData\P2PShare\service-token`. It writes its
+  activity log to the console, which under systemd is the journal (a line for each torrent indexed
+  is only there at debug level, to keep it readable); under the Windows service host only warnings
+  and errors reach the event log unless the log level is raised in its configuration. The window's
+  Network tab shows the full log.
+- **A window on the same machine as a system service** doesn't find it by itself: the service's
+  data folder (`/var/lib/p2pshare/.p2pshare`, `C:\ProgramData\P2PShare`) is not the user's. Copy
+  the token into a file of your own and start the window with `--connect http://127.0.0.1:6980
+  --token-file <that file>`; otherwise the window runs a second engine beside the service.
 
-Neither the systemd unit nor the Windows service commands have been run on a real machine yet; the
-service itself has been run from a console on Windows and answered a client over loopback. See
-"Known limitations".
+The release workflow installs every package on a fresh GitHub runner: the Linux service package
+under systemd on Ubuntu (x64 and arm64) and Fedora (installed, enabled, answering its API,
+restarted by an upgrade, stopped by removal), and the Windows installer with its service option on
+Windows Server (registered, running, answering, data folder locked down, removed on uninstall).
+Neither has been run on someone's own machine yet. See "Known limitations".
 
 ### Using the window
 
@@ -332,6 +356,31 @@ other through a fake tracker: a shared folder downloaded from its magnet link an
 byte, remove and add again, pause and resume, a half-finished download carried through a restart,
 and shutdown giving up on a disk that never answers. The UI tests build every tab on the offscreen
 backend and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
+
+## Releases and packages
+
+Every package is self-contained (no .NET runtime to install). The window and the service are
+published into separate folders because they use different versions of some framework libraries.
+
+| Package | What it installs |
+| --- | --- |
+| `p2pshare-<version>-<runtime>.zip` (osx-arm64, win-x64, win-arm64, linux-x64, linux-arm64) | `desktop/` (the window) and `service/` (the headless engine), plus `install-service.ps1` on Windows and the systemd unit on Linux. Nothing is installed. |
+| `p2pshare-<version>-win-x64-setup.exe`, `-win-arm64-setup.exe` | The window in `C:\Program Files\P2PShare`, the service in its `service` folder, a Start-menu shortcut, and optionally the Windows service (`install-service.ps1`). Uninstalling stops and removes the service; `C:\ProgramData\P2PShare` stays. Not code-signed, so SmartScreen warns. |
+| `p2pshare-<version>-osx-arm64.dmg` | `P2PShare.app` (the window) to drag into Applications. Signed ad hoc only and not notarized: macOS asks you to allow it (System Settings > Privacy & Security > Open Anyway, or `xattr -dr com.apple.quarantine /Applications/P2PShare.app`). The service is in the zip. |
+| `p2pshare_<version>_<arch>.deb`, `p2pshare-<version>.<arch>.rpm` | The window in `/opt/p2pshare/desktop`, the `p2pshare` command and a menu entry. |
+| `p2pshare-service_<version>_<arch>.deb`, `p2pshare-service-<version>.<arch>.rpm` | The service in `/opt/p2pshare/service`, the `p2pshare.service` unit, a `p2pshare` system user with its home and data in `/var/lib/p2pshare`; the service is enabled and started on install, stopped by an upgrade and restarted after it, and stopped and disabled on removal. Its data and the user stay after removal (even a purge), because downloads live there. Token: `sudo cat /var/lib/p2pshare/.p2pshare/service-token`. |
+
+**Cutting a release.** Push a tag: `git tag v1.2.3 && git push origin v1.2.3` (or `v1.2.3-beta.1`,
+published as a pre-release). `.github/workflows/release.yml` takes the version from the tag, runs
+the test suite, builds every package, installs and starts each on a fresh runner (offline: the
+service's network is cut and the window is pointed at a closed local port), and then creates the
+GitHub Release with the packages and `SHA256SUMS.txt`. Running the workflow by hand (Actions >
+Release > Run workflow, with an optional version) builds and tests the same packages and keeps them
+as workflow artifacts without releasing anything. To build one locally:
+`packaging/publish.sh linux-x64 1.2.3`, then `packaging/linux/build-packages.sh linux-x64 1.2.3`
+(needs nfpm), `packaging/macos/build-dmg.sh 1.2.3` (on a Mac) or
+`packaging/windows/build-installer.ps1 -Rid win-x64 -Version 1.2.3` (needs Inno Setup 6); output
+goes to `artifacts/dist`.
 
 ## Known limitations / next steps
 

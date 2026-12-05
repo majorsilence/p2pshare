@@ -1,0 +1,13 @@
+# p2pshare-service %postun ($1 = 0 after removal, 1 after an upgrade).
+#
+# /var/lib/p2pshare (the search index, the token and anything downloaded) and the p2pshare user
+# stay after removal, because downloaded files live there. To remove them as well:
+#   sudo rm -rf /var/lib/p2pshare && sudo userdel p2pshare
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || :
+    if [ "$1" -ge 1 ]; then
+        # Upgrade: run the new version if the old one was running.
+        systemctl try-restart p2pshare.service || :
+    fi
+fi
+exit 0

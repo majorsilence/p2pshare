@@ -1,0 +1,13 @@
+P2PShare for macOS (Apple silicon)
+
+Drag P2PShare into Applications.
+
+This build is not signed with an Apple Developer ID or notarized, so the first time you open it
+macOS says it can't check it for malware. To open it anyway, either:
+
+  - try to open it once, then go to System Settings > Privacy & Security and click "Open Anyway"; or
+  - in Terminal, run:  xattr -dr com.apple.quarantine /Applications/P2PShare.app
+
+Settings, the search index and downloads: ~/.p2pshare and ~/P2PShare Downloads.
+The headless service (P2PShare.Service) is in the osx-arm64 zip on the same release page.
+More: https://github.com/majorsilence/p2pshare

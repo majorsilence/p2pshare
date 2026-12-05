@@ -1,0 +1,10 @@
+# p2pshare-service %preun ($1 = 0 when the package is being removed, 1 on upgrade).
+if [ "$1" -eq 0 ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl stop p2pshare.service || :
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl disable p2pshare.service || :
+    fi
+fi
+exit 0

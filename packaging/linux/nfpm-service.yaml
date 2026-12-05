@@ -1,0 +1,65 @@
+# nfpm config for the headless engine package, p2pshare-service (.deb and .rpm).
+# Run by packaging/linux/build-packages.sh, which sets VERSION, ARCH and MAINTAINER and fills in
+# ${PUBLISH_DIR}.
+name: p2pshare-service
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: "1"
+section: net
+priority: optional
+maintainer: ${MAINTAINER}
+vendor: P2PShare
+homepage: https://github.com/majorsilence/p2pshare
+description: |-
+  P2PShare headless engine: BitTorrent DHT search index, downloads and shares
+  Runs the P2PShare engine as a systemd service with no window. It crawls the
+  BitTorrent mainline DHT into a local search index, runs downloads and shares,
+  and offers all of it to the P2PShare window over a token-protected HTTP API
+  on 127.0.0.1:6980.
+
+contents:
+  - dst: /opt/p2pshare
+    type: dir
+    file_info:
+      mode: 0755
+  - src: ${PUBLISH_DIR}/service
+    dst: /opt/p2pshare/service
+    type: tree
+  - src: deploy/p2pshare.service
+    dst: /usr/lib/systemd/system/p2pshare.service
+    file_info:
+      mode: 0644
+  - src: packaging/linux/p2pshare-service
+    dst: /usr/bin/p2pshare-service
+    file_info:
+      mode: 0755
+
+overrides:
+  deb:
+    depends:
+      - libc6
+      - libgcc-s1 | libgcc1
+      - libstdc++6
+      # .NET uses OpenSSL for hashing (the token check) and TLS.
+      - libssl3t64 | libssl3 | libssl1.1
+      - ca-certificates
+    scripts:
+      postinstall: packaging/linux/service/deb/postinst
+      preremove: packaging/linux/service/deb/prerm
+      postremove: packaging/linux/service/deb/postrm
+  rpm:
+    depends:
+      - glibc
+      - libgcc
+      - libstdc++
+      - openssl-libs
+      - ca-certificates
+      # useradd and groupadd, for the p2pshare user.
+      - shadow-utils
+    scripts:
+      preinstall: packaging/linux/service/rpm/pre
+      postinstall: packaging/linux/service/rpm/post
+      preremove: packaging/linux/service/rpm/preun
+      postremove: packaging/linux/service/rpm/postun

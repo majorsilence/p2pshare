@@ -1,0 +1,39 @@
+#!/bin/sh
+# p2pshare-service: make the service user and its home, then enable and start the service.
+set -e
+
+if [ "$1" = configure ]; then
+    if ! getent group p2pshare >/dev/null; then
+        groupadd --system p2pshare
+    fi
+    if ! getent passwd p2pshare >/dev/null; then
+        useradd --system --gid p2pshare --home-dir /var/lib/p2pshare --no-create-home \
+            --shell /usr/sbin/nologin --comment "P2PShare service" p2pshare
+    fi
+    # The service user's home: settings, index and token in .p2pshare, downloads beside it.
+    install -d -o p2pshare -g p2pshare -m 0750 /var/lib/p2pshare
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+    fi
+
+    if [ -z "$2" ]; then
+        # First install: start it now and with the machine.
+        if command -v systemctl >/dev/null 2>&1; then
+            systemctl enable p2pshare.service || true
+        fi
+        if [ -d /run/systemd/system ]; then
+            if systemctl start p2pshare.service; then
+                echo "P2PShare service started; it listens on http://127.0.0.1:6980."
+                echo "Its token, for P2PShare --connect: sudo cat /var/lib/p2pshare/.p2pshare/service-token"
+            else
+                echo "p2pshare.service did not start; see: journalctl -u p2pshare" >&2
+            fi
+        fi
+    elif [ -d /run/systemd/system ] && systemctl is-enabled --quiet p2pshare.service; then
+        # Upgrade: prerm stopped the old version. Start the new one, unless it was disabled.
+        systemctl start p2pshare.service || echo "p2pshare.service did not start; see: journalctl -u p2pshare" >&2
+    fi
+fi
+
+exit 0

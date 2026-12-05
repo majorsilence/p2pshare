@@ -36,6 +36,27 @@ its own folder. Downloaded/shared files default to `~/P2PShare Downloads/`.
 On Windows a running copy of the app locks its build output, so rebuilding the same configuration
 fails until it is closed.
 
+**Releases**: push a `v1.2.3` tag (README "Releases and packages"). `.github/workflows/release.yml`
+calls `ci.yml` (`workflow_call`), builds self-contained zips for osx-arm64, win-x64, win-arm64,
+linux-x64 and linux-arm64 (`packaging/publish.sh`), .deb/.rpm for the window (`p2pshare`) and the
+service (`p2pshare-service`) with nfpm, a .dmg and Inno Setup installers, smoke-tests each offline,
+and attaches them to a GitHub Release; a manual run only uploads artifacts. Gotchas: the window
+and service must stay in separate folders (the service ships newer System.Text.Json etc.);
+publish strips ~100 MB of native SkiaSharp/HarfBuzz `.pdb`s; nfpm doesn't expand env vars in
+`contents` paths (`build-packages.sh` fills in `${PUBLISH_DIR}`); apt takes a local `.deb` only as
+an absolute or `./` path; this repo has `core.filemode=true`, so stage with
+`git -c core.filemode=false add` or the scripts lose their exec bit; Windows PowerShell 5.1 leaves
+`$PSScriptRoot` empty in `param()` defaults under `-File` (set defaults in the script body); on
+macOS sign every file in `Contents/MacOS` except the main executable, then the bundle (signing the
+main executable signs the bundle, which fails while the assemblies are unsigned). A manual or
+branch run can't be started with `workflow_dispatch` until `release.yml` is on main; to test a
+change to it on a branch, add a temporary `push: branches:` trigger and remove it before merging.
+Proven by a green Actions run: every package builds and its smoke test passes on Ubuntu x64 and
+arm64, Fedora (in a container with systemd), macOS (arm64) and Windows Server (x64); the arm64
+Windows installer is built but never run. Also proven locally in Docker: the Linux packages on
+Debian 13 and Ubuntu 22.04, and the window drawing with only its declared dependencies. The macOS
+menu bar says "Avalonia Application" (the framework's default app name), not P2PShare.
+
 **Tests must stay offline** — no public DHT, real tracker or real router. Use
 `new P2PShareService(settings, enableNetwork: false)`, give `DhtCrawler` an empty bootstrap list,
 bind port 0, and use the loopback fakes (`FakeTrackers.cs`, the fake NAT device in

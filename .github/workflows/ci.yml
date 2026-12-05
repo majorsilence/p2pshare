@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs these tests before it publishes anything.
+  workflow_call:
 
 jobs:
   # The engine library and its tests are plain .NET and run everywhere. The tests are fully

@@ -1,0 +1,5 @@
+# Scripts run on Linux and macOS (and in Git Bash on Windows) must keep LF line endings.
+*.sh text eol=lf
+packaging/linux/** text eol=lf
+packaging/macos/** text eol=lf
+deploy/* text eol=lf

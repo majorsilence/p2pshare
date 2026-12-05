@@ -1,0 +1,5 @@
+# p2pshare-service %pre: the service user exists before its files are installed.
+getent group p2pshare >/dev/null || groupadd --system p2pshare
+getent passwd p2pshare >/dev/null || useradd --system --gid p2pshare --home-dir /var/lib/p2pshare \
+    --no-create-home --shell /usr/sbin/nologin --comment "P2PShare service" p2pshare
+exit 0

@@ -1,0 +1,242 @@
+name: Release
+
+# Builds the release packages for every platform: a zip per runtime, .deb and .rpm packages for the
+# window and the service on Linux, a .dmg on macOS and an installer on Windows. Each is installed
+# and started on a fresh runner before it is kept. A v* tag (v1.2.3, v1.2.3-beta.1) also publishes
+# them as a GitHub Release once the tests pass; a manual run keeps them as workflow artifacts only.
+# README "Releases" says how to cut one and what each package installs.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version, e.g. 1.2.3 or 1.2.3-beta.1. Empty: 0.0.0-dev.<run number>.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          elif [[ -n "$INPUT_VERSION" ]]; then
+            version="${INPUT_VERSION#v}"
+          else
+            version="0.0.0-dev.$GITHUB_RUN_NUMBER"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$version' is not a version like 1.2.3 or 1.2.3-beta.1"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Packaging P2PShare $version" >> "$GITHUB_STEP_SUMMARY"
+
+  # The same offline test suite as every push; a release is only published if it passes.
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            arch: amd64
+            rpm-arch: x86_64
+            runner: ubuntu-24.04
+          - rid: linux-arm64
+            arch: arm64
+            rpm-arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RID: ${{ matrix.rid }}
+      ARCH: ${{ matrix.arch }}
+      RPM_ARCH: ${{ matrix.rpm-arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and zip
+        run: packaging/publish.sh "$RID" "$VERSION"
+      - name: Install nfpm
+        run: sudo packaging/linux/install-nfpm.sh
+      - name: Build .deb and .rpm packages
+        run: packaging/linux/build-packages.sh "$RID" "$VERSION"
+      - name: Install the system packages the smoke tests need
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q xvfb imagemagick desktop-file-utils
+      - name: Smoke test the service .deb under systemd
+        run: sudo packaging/linux/smoke-test-service.sh artifacts/dist/p2pshare-service_*_"$ARCH".deb
+      - name: Smoke test the window .deb
+        run: sudo packaging/linux/smoke-test-desktop.sh artifacts/dist/p2pshare_*_"$ARCH".deb "$RUNNER_TEMP/linux-$ARCH-window.png"
+      # Fedora in a container that runs systemd: the .rpm scripts, and that the window's
+      # dependencies resolve there. x64 only; the arm64 runner image may not have Docker.
+      - name: Smoke test the .rpm packages on Fedora
+        if: matrix.arch == 'amd64'
+        run: |
+          docker run -d --name fedora --privileged --cgroupns=host \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD:/repo:ro" fedora:latest \
+            bash -c 'dnf install -y -q systemd util-linux curl procps-ng && exec /usr/sbin/init'
+          for _ in $(seq 1 100); do docker exec fedora test -d /run/systemd/system 2>/dev/null && break; sleep 3; done
+          docker exec fedora systemctl is-system-running --wait || true
+          docker exec fedora bash -c "/repo/packaging/linux/smoke-test-service.sh /repo/artifacts/dist/p2pshare-service-*.$RPM_ARCH.rpm"
+          docker exec fedora bash -c "dnf install -y /repo/artifacts/dist/p2pshare-[0-9]*.$RPM_ARCH.rpm && test -x /opt/p2pshare/desktop/P2PShare.Desktop && dnf remove -y p2pshare"
+          docker rm -f fedora
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.rid }}
+          path: artifacts/dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-${{ matrix.rid }}
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
+
+  macos:
+    needs: version
+    # Apple silicon.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and zip
+        run: packaging/publish.sh osx-arm64 "$VERSION"
+      - name: Build P2PShare.app and the .dmg
+        run: packaging/macos/build-dmg.sh "$VERSION"
+      - name: Smoke test
+        run: packaging/macos/smoke-test.sh "artifacts/dist/p2pshare-$VERSION-osx-arm64.dmg" artifacts/publish/osx-arm64/service "$RUNNER_TEMP/macos-window.png"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-osx-arm64
+          path: artifacts/dist/*
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-osx-arm64
+          path: ${{ runner.temp }}/*.png
+          if-no-files-found: ignore
+
+  windows:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, win-arm64]
+    # Both are built here; only the x64 installer can be run on this runner.
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and zip
+        shell: bash
+        run: packaging/publish.sh "$RID" "$VERSION"
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version 6.7.1 --yes --no-progress
+          }
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/windows/build-installer.ps1 -Rid $env:RID -Version $env:VERSION
+      - name: Smoke test the installer
+        if: matrix.rid == 'win-x64'
+        shell: pwsh
+        run: packaging/windows/smoke-test.ps1 -Installer "artifacts/dist/p2pshare-$env:VERSION-win-x64-setup.exe"
+      - uses: actions/upload-artifact@v7
+        if: failure() && matrix.rid == 'win-x64'
+        with:
+          name: setup-log-${{ matrix.rid }}
+          path: ${{ runner.temp }}/p2pshare-setup.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages-${{ matrix.rid }}
+          path: artifacts/dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, test, linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * | tee SHA256SUMS.txt
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          | File | What it is |
+          | --- | --- |
+          | \`p2pshare-$VERSION-win-x64-setup.exe\`, \`-win-arm64-setup.exe\` | Windows installer: the window, a Start-menu shortcut, and optionally the engine as a Windows service. Not code-signed. |
+          | \`p2pshare-$VERSION-osx-arm64.dmg\` | macOS (Apple silicon): drag P2PShare to Applications. Not notarized; see READ-ME-FIRST.txt in the image. |
+          | \`p2pshare_*.deb\`, \`p2pshare-[0-9]*.rpm\` | Linux window: \`/opt/p2pshare/desktop\`, the \`p2pshare\` command, a menu entry. |
+          | \`p2pshare-service_*.deb\`, \`p2pshare-service-*.rpm\` | Linux headless engine: a systemd service (\`p2pshare\`) running as its own user, enabled on install. |
+          | \`p2pshare-$VERSION-<runtime>.zip\` | The window and the service, unpacked, for any platform. |
+
+          Everything is self-contained: no .NET runtime to install. Checksums are in \`SHA256SUMS.txt\`.
+          EOF
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "P2PShare $VERSION" --notes-file notes.md --generate-notes "${prerelease[@]}"
+          fi

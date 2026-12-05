@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=P2PShare
+GenericName=File Sharing
+Comment=Search the BitTorrent DHT, download and share files
+Exec=p2pshare
+Terminal=false
+Categories=Network;FileTransfer;P2P;
+Keywords=torrent;bittorrent;dht;magnet;search;share;
+StartupNotify=true

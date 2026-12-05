@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs the P2PShare engine installed by the p2pshare-service package, e.g. --print-token or --help.
+# The system service itself is started by systemd (p2pshare.service), as the p2pshare user; to see
+# its token: sudo cat /var/lib/p2pshare/.p2pshare/service-token
+exec /opt/p2pshare/service/P2PShare.Service "$@"
