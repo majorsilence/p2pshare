@@ -385,6 +385,12 @@ goes to `artifacts/dist`.
 
 ## Known limitations / next steps
 
+- **Only one real download has been checked on the public network.** On 6 December 2026 the Debian
+  13.8.0 `netinst` ISO (795 MB), started from its official `.torrent` through the headless service,
+  finished in about two minutes with the same SHA-256 Debian publishes. That torrent also lists a web
+  seed and the app does not record how much came from peers and how much from it. Not yet tried on
+  the public network: a download from a magnet link alone, a torrent without a web seed, pausing and
+  resuming against real peers, and another machine downloading something shared from here.
 - **Lookups limit how fast the index grows.** The crawler hears of about 70,000 info-hashes an hour
   and only a few thousand can be looked up, so most are never tried. See "How fast the index grows".
 - **Pruning has only run on test data.** The default limit of 500,000 torrents takes about 11 days to

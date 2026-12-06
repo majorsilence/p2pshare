@@ -7,10 +7,11 @@ read that first for the "how search actually works" section.
 ## Status
 
 The MVP is built, has an offline test suite and CI, and runs against the real public network on
-Windows: the crawler joins the DHT, the search index fills and tracker seeder counts appear. A real
-download completing end-to-end on the public network has still not been confirmed — see "Tested on
-a real network" below. Between two offline services on loopback, downloads (magnet and `.torrent`),
-sharing, remove, pause/resume and restart are tested byte for byte.
+Windows: the crawler joins the DHT, the search index fills and tracker seeder counts appear. One real
+download has finished on the public network with the right checksum (a Debian ISO started from its
+`.torrent`; details and what it did not cover are under "Tested on a real network" below). Between
+two offline services on loopback, downloads (magnet and `.torrent`), sharing, remove, pause/resume
+and restart are tested byte for byte.
 
 ## Build / run / test
 
@@ -313,12 +314,24 @@ reachable from outside):
 - UDP tracker scrapes from the built-in list.
 - Passive `get_peers`/`announce_peer` observation only as a trickle (a couple of dozen entries had a
   "Seen" count above 1). How it behaves with a reachable port is untested.
+- **A real download finishing and producing a good file** (6 December 2026). The Debian 13.8.0
+  `netinst` ISO (794,820,608 bytes), started by uploading its official `.torrent` to a headless
+  service on the default data folder (`POST /api/downloads/torrent`; the window was not involved).
+  It took about two minutes (4.4 MB/s a minute in, `AvailablePeers` 84), the transfer reached
+  Seeding, and the file's SHA-256 matched the sum Debian publishes. The service then stopped
+  cleanly on Ctrl+C. The `.torrent` carries a web seed (`url-list`), and nothing recorded how many
+  bytes came from peers and how many from the web seed, so this does not show that peer transfers
+  alone work on the public network. An earlier attempt on a 2.8 GB ISO had reached 58% when the app
+  was closed.
 
 Not yet confirmed — try these when you can:
 
-- A real download finishing and producing a good file. The furthest seen: a 2.8 GB ISO with 58% of
-  its pieces verified when the app was closed (it had restarted by itself after a relaunch). On
-  loopback, between two offline services, downloads finish byte for byte (`TransferTests.cs`).
+- A real download with no web seed, and one started from a magnet link alone (the confirmed one came
+  from a `.torrent`, so no BEP 9 metadata fetch was involved). Pause, resume and restart against real
+  peers are only tested on loopback between two offline services (`TransferTests.cs`).
+- Whether the crawler's UDP port is reachable from outside when the port mapper maps it on both
+  routers: the 6 December run's log shows a mapping created on the upstream device as well as on the
+  first router, but reachability was not checked.
 - Another machine downloading something shared from this app.
 - HTTP tracker scrapes against a real tracker (only tested against a fake).
 - The desktop window on Linux or macOS against real traffic.
@@ -366,7 +379,8 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
   `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
-  over loopback and indexed real torrents; the tests cover the API and the client end to end. Not
+  over loopback, indexed real torrents and finished a real download started through the API (see
+  "Tested on a real network"); the tests cover the API and the client end to end. Not
   done: running as a real systemd or Windows service (the unit in `deploy/` and the `New-Service`
   commands in the README are untested), https with a certificate, a window on another machine, and
   looking at the window while connected to a service. A force-killed service leaves its UPnP mapping
