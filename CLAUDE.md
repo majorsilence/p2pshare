@@ -313,6 +313,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 ### Browser (WebAssembly)
 
 - **Use the latest Majorsilence.Forms**, and fix framework gaps upstream with a pull request.
+- GitHub's runners carry the .NET 11 SDK beside the 10 that `setup-dotnet` installs, and `dotnet`
+  picks 11, which wants `wasm-tools-net10` for a `net10.0-browser` build (NETSDK1147). The web jobs
+  write a `global.json` for SDK 10 first.
 - A bundle without `wasm-tools` loads and then stays blank: SkiaSharp's native library isn't linked
   (`TypeInitialization_Type, SkiaSharp.SKImageInfo` in the console). `build-web.sh` checks the size of
   `dotnet.native.wasm` for this.

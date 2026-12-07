@@ -350,8 +350,9 @@ A page like that needs the same protection as the token: **nothing is shown and 
 made until a user has logged in.** Logins are separate from the token. The token stays what the
 window (`--connect`) and scripts use; a person in a browser has a user name and password. The release
 packages for the service include the web page; from source, build it once with
-`packaging/build-web.sh` (needs `dotnet workload install wasm-tools` and python) and point the service
-at it:
+`packaging/build-web.sh` (needs the .NET 10 SDK with `dotnet workload install wasm-tools`, and python;
+if a newer SDK is installed too, `dotnet` picks that one, so pin 10 with a `global.json`) and point the
+service at it:
 
 ```bash
 packaging/build-web.sh artifacts/web
