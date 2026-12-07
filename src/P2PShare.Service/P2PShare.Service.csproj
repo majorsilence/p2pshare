@@ -19,6 +19,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The sign-in page: the only thing served before login. It lives in the assembly so it is always there. -->
+    <EmbeddedResource Include="Web\Assets\login.html" LogicalName="P2PShare.Service.Web.login.html" />
+    <EmbeddedResource Include="Web\Assets\login.css" LogicalName="P2PShare.Service.Web.login.css" />
+    <EmbeddedResource Include="Web\Assets\login.js" LogicalName="P2PShare.Service.Web.login.js" />
+    <EmbeddedResource Include="../../assets/p2pshare.svg" LogicalName="P2PShare.Service.Web.p2pshare.svg" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.0" />
   </ItemGroup>

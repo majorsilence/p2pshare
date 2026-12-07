@@ -27,6 +27,20 @@ jobs:
       - name: Test headless service
         run: dotnet test tests/P2PShare.Service.Tests --configuration Release
 
+  # The browser version of the window must keep building into a bundle that can run: compiling alone
+  # (the desktop job does that with the whole solution) misses what trimming and native linking break.
+  web:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the WebAssembly tools
+        run: dotnet workload install wasm-tools
+      - name: Build the web interface
+        run: packaging/build-web.sh artifacts/web-check
+
   # UI smoke tests render the real forms on Majorsilence.Forms' offscreen backend. Only run on
   # Windows for now, which is where they were developed.
   desktop:

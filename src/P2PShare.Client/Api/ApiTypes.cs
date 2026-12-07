@@ -63,8 +63,30 @@ public sealed record CompactReply(long Before, long After);
 
 public sealed record ApiError(string Error);
 
+/// <summary>What a browser sends to log in to a service's web interface (<c>POST /auth/login</c>).</summary>
+public sealed record LoginRequest(string? Username, string? Password);
+
+/// <summary>The headers of the web interface's API calls.</summary>
+public static class WebHeaders
+{
+    /// <summary>Carries the session's secret on every change a browser asks for.</summary>
+    public const string Csrf = "X-P2PShare-CSRF";
+}
+
+/// <summary>A browser's session has ended (or never was): it has to sign in again.</summary>
+public sealed class SignedOutException : ShareClientException
+{
+    public SignedOutException() : base("Your session has ended. Sign in again.") { }
+}
+
+/// <summary>
+/// Who is logged in, and the secret that must accompany every change that browser asks for (as the
+/// <c>X-P2PShare-CSRF</c> header). Answer to <c>POST /auth/login</c> and <c>GET /auth/session</c>.
+/// </summary>
+public sealed record SessionInfo(string User, string Csrf);
+
 /// <summary>Something the service refused or could not do. The message is meant for the user.</summary>
-public sealed class ShareClientException : Exception
+public class ShareClientException : Exception
 {
     public ShareClientException(string message) : base(message) { }
 

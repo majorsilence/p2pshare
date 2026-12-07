@@ -9,6 +9,10 @@
 #   sudo cp deploy/p2pshare.service /etc/systemd/system/
 #   sudo systemctl enable --now p2pshare
 #   sudo cat /var/lib/p2pshare/.p2pshare/service-token
+#
+# The web interface (README "From a browser") needs a login, made as the service's user:
+#   sudo p2pshare-service --add-user NAME                 (with the package)
+#   sudo -u p2pshare env P2PSHARE_HOME=/var/lib/p2pshare/.p2pshare /opt/p2pshare/service/P2PShare.Service --add-user NAME
 [Unit]
 Description=P2PShare headless engine (DHT search index, downloads and shares)
 After=network-online.target
@@ -24,7 +28,9 @@ Group=p2pshare
 # Data, the search index and the token live here; downloads default to "P2PShare Downloads" in the
 # service user's home, /var/lib/p2pshare. Change DownloadsDirectory in settings.json to move them.
 Environment=P2PSHARE_HOME=/var/lib/p2pshare/.p2pshare
-# Loopback only. Put https in front of it (or listen with a certificate) before changing this.
+# Loopback only. To use the web interface from other devices, put an https reverse proxy in front of
+# this, or listen with a certificate: P2PSHARE_URLS=https://0.0.0.0:7443 and
+# Environment=Kestrel__Certificates__Default__Path=/path/to/certificate.pfx (and __Password).
 Environment=P2PSHARE_URLS=http://127.0.0.1:6980
 
 Restart=on-failure

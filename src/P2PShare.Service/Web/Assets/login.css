@@ -1,0 +1,92 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f4;
+  --card: #ffffff;
+  --text: #17211c;
+  --muted: #5d6b64;
+  --line: #c9d3ce;
+  --accent: #0f7a4a;
+  --accent-text: #ffffff;
+  --error: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101513;
+    --card: #19211e;
+    --text: #e8eeea;
+    --muted: #9aa8a0;
+    --line: #34423b;
+    --accent: #34c77b;
+    --accent-text: #08210f;
+    --error: #ff8a80;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; min-height: 100%; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+           max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+main {
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 28px 24px 24px;
+  text-align: center;
+}
+
+.logo { display: block; margin: 0 auto 8px; }
+
+h1 { margin: 0 0 20px; font-size: 1.5rem; font-weight: 650; }
+
+form { text-align: left; }
+
+label { display: block; margin: 14px 0 6px; font-size: 0.9rem; color: var(--muted); }
+
+input {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  /* 16px or more keeps iOS from zooming into the field. */
+  font: inherit;
+}
+
+input:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+
+button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled { opacity: 0.6; cursor: progress; }
+
+#message { margin: 14px 0 0; color: var(--error); font-size: 0.95rem; }
+
+.note { color: var(--muted); font-size: 0.9rem; }

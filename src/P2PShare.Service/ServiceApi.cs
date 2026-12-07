@@ -5,6 +5,7 @@ using MonoTorrent;
 using P2PShare.Core;
 using P2PShare.Core.Api;
 using P2PShare.Core.Search;
+using P2PShare.Service.Web;
 
 namespace P2PShare.Service;
 
@@ -65,27 +66,55 @@ internal static partial class ServiceApi
             SHA256.HashData(Encoding.UTF8.GetBytes(presented)), SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
     }
 
-    public static void Map(WebApplication app, P2PShareService service, string token, ActivityLog activity)
+    /// <param name="web">
+    /// The browser side (login, sessions, the interface's files), or null to serve nothing but /api
+    /// and accept nothing but the token.
+    /// </param>
+    public static void Map(WebApplication app, P2PShareService service, string token, ActivityLog activity, WebAccess? web = null)
     {
         app.Use(async (context, next) =>
         {
+            if (web is not null) WebAccess.ApplyCommonHeaders(context);
+
             if (!context.Request.Path.StartsWithSegments("/api"))
             {
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                // The narrow exception: the sign-in page, /auth and, once signed in, the interface's files.
+                if (web is null || !await web.TryHandleAsync(context))
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
 
+            // Two ways in: the service's token in a header (the window, scripts), which is never sent
+            // by a browser by itself; or a session cookie from signing in, which is, and so also
+            // has to prove a change came from the page (see WebAccess.AuthorizeApi).
             var header = context.Request.Headers.Authorization.ToString();
-            var presented = header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header[7..].Trim() : null;
-            if (!TokenMatches(presented, token))
+            if (header.Length > 0)
             {
-                await Task.Delay(250); // a guess costs a quarter of a second
-                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                await context.Response.WriteAsJsonAsync(new ApiError("A valid token is needed."), ApiJson.Options);
-                return;
+                var presented = header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header[7..].Trim() : null;
+                if (TokenMatches(presented, token))
+                {
+                    await next();
+                    return;
+                }
+            }
+            else if (web is not null)
+            {
+                switch (web.AuthorizeApi(context))
+                {
+                    case ApiAccess.Granted:
+                        await next();
+                        return;
+                    case ApiAccess.ForgedRequest:
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        await context.Response.WriteAsJsonAsync(new ApiError("That request did not come from the page."), ApiJson.Options);
+                        return;
+                }
             }
 
-            await next();
+            await Task.Delay(250); // a guess costs a quarter of a second
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(
+                new ApiError(web is null ? "A valid token is needed." : "Sign in, or send a valid token."), ApiJson.Options);
         });
 
         var api = app.MapGroup("/api");
@@ -143,22 +172,8 @@ internal static partial class ServiceApi
                 return Bad("That is not a valid .torrent file.");
             }
 
-            // The file goes where only the service reads it, under a name it picks, then the usual
-            // path takes over (which keeps its own copy named by the info-hash).
-            var folder = Path.Combine(service.Settings.AppDataDirectory, "torrents", "uploads");
-            Directory.CreateDirectory(folder);
-            var temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".torrent");
-            try
-            {
-                await File.WriteAllBytesAsync(temp, body.ToArray());
-                return Results.Json(await service.AddDownloadAsync(temp), ApiJson.Options);
-            }
+            try { return Results.Json(await service.AddTorrentAsync(body.ToArray()), ApiJson.Options); }
             catch (ArgumentException ex) { return Bad(ex.Message); }
-            finally
-            {
-                try { File.Delete(temp); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
         });
 
         api.MapPost("shares", async (ShareRequest request) =>

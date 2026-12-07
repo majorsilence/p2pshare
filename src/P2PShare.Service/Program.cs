@@ -4,6 +4,7 @@ using P2PShare.Core;
 using P2PShare.Core.Api;
 using P2PShare.Core.Settings;
 using P2PShare.Service;
+using P2PShare.Service.Web;
 
 // The engine without a window: crawls the DHT, keeps the search index, runs downloads and shares,
 // and offers all of it to P2PShare.Desktop (or anything else with the token) over HTTP.
@@ -20,6 +21,11 @@ catch (ArgumentException ex)
 }
 
 var dataDirectory = AppSettings.DefaultAppDataDirectory();
+
+// Managing the web logins touches nothing but users.json: no token, no instance lock, so it works
+// while the service runs (which then picks the change up by itself).
+if (options.User is { } userCommand)
+    return UserCommands.Run(userCommand, new UserStore(dataDirectory), Console.Out, Console.Error, UserCommands.ConsoleReader(Console.Error));
 
 string token;
 try
@@ -48,7 +54,15 @@ if (instanceLock is null)
 }
 
 await using var service = new P2PShareService(AppSettings.Load(dataDirectory));
-var app = ServiceHost.Build(options.Urls, service, token, services =>
+var web = options.NoWeb
+    ? null
+    : new WebAccessOptions
+    {
+        Users = new UserStore(dataDirectory),
+        WebRoot = options.WebRoot ?? Path.Combine(AppContext.BaseDirectory, "web"),
+        TrustedProxies = options.TrustedProxies ?? Array.Empty<System.Net.IPAddress>(),
+    };
+var app = ServiceHost.Build(options.Urls, service, token, web, services =>
 {
     // Written once the port is really open, with the address that was actually bound.
     var address = services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();

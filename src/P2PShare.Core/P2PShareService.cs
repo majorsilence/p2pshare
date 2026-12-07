@@ -11,15 +11,6 @@ using P2PShare.Core.Util;
 
 namespace P2PShare.Core;
 
-/// <summary>One line of the activity log shown on the Network tab.</summary>
-public sealed record ActivityEntry(DateTime TimeLocal, string Message);
-
-/// <summary>What one pruning pass of the search index did, for the Network tab.</summary>
-public sealed record PruneSummary(DateTime TimeLocal, int RemovedByAge, int RemovedByLimit, int Remaining)
-{
-    public int Removed => RemovedByAge + RemovedByLimit;
-}
-
 /// <summary>
 /// Wires the pieces together: the DHT crawler observes info-hashes circulating on the public
 /// network, a small pool of workers tries to resolve each one's real metadata through the
@@ -323,6 +314,29 @@ public sealed class P2PShareService : IAsyncDisposable
         {
             Log($"Could not share {path}: {ex.Message}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Adds a download from a .torrent file's contents (an upload from a client). The file is written
+    /// where only this engine reads it, under a name it picks, and then the usual path takes over (which
+    /// keeps its own copy named by the info-hash).
+    /// </summary>
+    /// <exception cref="ArgumentException">The contents aren't a .torrent file.</exception>
+    public async Task<TransferSnapshot> AddTorrentAsync(byte[] torrent)
+    {
+        var folder = Path.Combine(Settings.AppDataDirectory, "torrents", "uploads");
+        Directory.CreateDirectory(folder);
+        var temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".torrent");
+        try
+        {
+            await File.WriteAllBytesAsync(temp, torrent).ConfigureAwait(false);
+            return await AddDownloadAsync(temp).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -633,14 +647,7 @@ public sealed class P2PShareService : IAsyncDisposable
         TorrentIndexed?.Invoke(result);
     }
 
-    public static string FormatSize(long bytes)
-    {
-        string[] units = { "B", "KB", "MB", "GB", "TB" };
-        double size = bytes;
-        int unit = 0;
-        while (size >= 1024 && unit < units.Length - 1) { size /= 1024; unit++; }
-        return $"{size:0.##} {units[unit]}";
-    }
+    public static string FormatSize(long bytes) => TorrentText.FormatSize(bytes);
 
     public async ValueTask DisposeAsync()
     {

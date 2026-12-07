@@ -22,21 +22,6 @@ public sealed record EngineOptions(
 
 public sealed record FetchedMetadata(string InfoHashHex, string Name, long TotalSize, IReadOnlyList<(string Path, long Length)> Files);
 
-public sealed record TransferSnapshot(
-    string InfoHashHex,
-    string Name,
-    long TotalSize,
-    double ProgressPercent,
-    long DownloadRateBps,
-    long UploadRateBps,
-    int AvailablePeers,
-    TorrentState State,
-    string SavePath,
-    bool IsSeedOnly,
-    // Where this transfer's own files are: its folder for a multi-file torrent, else SavePath.
-    // Empty until a magnet link's metadata has arrived.
-    string Folder = "");
-
 /// <summary>
 /// Thin wrapper around MonoTorrent's <see cref="ClientEngine"/>: real BitTorrent download/seed/DHT
 /// peer-discovery, plus a narrow metadata-only fetch path used by the search pipeline (given an

@@ -2,20 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace P2PShare.Core.Search;
 
-/// <summary>What a torrent appears to contain.</summary>
-public enum ContentCategory
-{
-    Video,
-    TV,
-    Music,
-    Books,
-    Software,
-    Games,
-    Images,
-    Adult,
-    Other,
-}
-
 /// <summary>
 /// Guesses a torrent's category from what its metadata says: mostly which kind of file holds most of
 /// the bytes, with the name as a tie-breaker (is that video a TV episode? is that installer a game?).

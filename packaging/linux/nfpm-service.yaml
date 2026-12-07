@@ -18,7 +18,7 @@ description: |-
   Runs the P2PShare engine as a systemd service with no window. It crawls the
   BitTorrent mainline DHT into a local search index, runs downloads and shares,
   and offers all of it to the P2PShare window over a token-protected HTTP API
-  on 127.0.0.1:6980.
+  and to web browsers, behind user logins, on 127.0.0.1:6980.
 
 contents:
   - dst: /opt/p2pshare
@@ -75,6 +75,8 @@ overrides:
       - ca-certificates
       # useradd and groupadd, for the p2pshare user.
       - shadow-utils
+      # runuser, with which the p2pshare-service command acts as that user.
+      - util-linux
     scripts:
       preinstall: packaging/linux/service/rpm/pre
       postinstall: packaging/linux/service/rpm/post

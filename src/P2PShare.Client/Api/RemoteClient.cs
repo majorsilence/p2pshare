@@ -27,6 +27,11 @@ public sealed class RemoteClient : IShareClient
     private readonly CancellationTokenSource _stop = new();
     private Task? _poller;
 
+    // True for a browser's client: the cookie it holds is the credential, and a refusal means signing in again.
+    private bool _session;
+    private volatile bool _sessionEnded;
+    private Action<string>? _storeUi;
+
     private ServiceStatus _status = ServiceStatus.Empty;
     private IReadOnlyList<TransferSnapshot> _transfers = Array.Empty<TransferSnapshot>();
     private string? _problem;
@@ -46,6 +51,9 @@ public sealed class RemoteClient : IShareClient
     }
 
     public Uri Address { get; }
+
+    /// <summary>True once the service no longer knows this browser's session; the page then goes to sign in.</summary>
+    public bool SessionEnded => _sessionEnded;
 
     public bool IsRemote => true;
 
@@ -108,6 +116,54 @@ public sealed class RemoteClient : IShareClient
         client._poller = Task.Run(() => client.PollLoopAsync(client._stop.Token));
         return client;
     }
+
+    /// <summary>
+    /// Connects a window running in a browser, on the service's own page. The credential is the
+    /// session cookie the browser already holds (set by signing in), and every change carries the
+    /// session's CSRF secret; no token is involved.
+    /// </summary>
+    /// <param name="origin">The page's own address.</param>
+    /// <param name="loadUi">The window state kept by the page, or null.</param>
+    /// <param name="storeUi">Keeps the window state (a browser has no files).</param>
+    /// <param name="handler">For tests: where requests go instead of the network.</param>
+    /// <exception cref="SignedOutException">There is no session: sign in first.</exception>
+    public static async Task<RemoteClient> ConnectSessionAsync(
+        Uri origin, string? loadUi = null, Action<string>? storeUi = null, HttpMessageHandler? handler = null,
+        CancellationToken cancellation = default)
+    {
+        var http = handler is null ? new HttpClient() : new HttpClient(handler);
+        http.BaseAddress = origin;
+        http.Timeout = Timeout.InfiniteTimeSpan;
+
+        var ui = new UiState();
+        if (!string.IsNullOrEmpty(loadUi))
+        {
+            try { ui = JsonSerializer.Deserialize<UiState>(loadUi, ApiJson.Options) ?? ui; }
+            catch (JsonException) { /* start from the defaults */ }
+        }
+        var mirror = new AppSettings();
+        var client = new RemoteClient(http, origin, mirror, ui, "") { _session = true, _storeUi = storeUi ?? (_ => { }) };
+        try
+        {
+            var session = await client.GetAsync<SessionInfo>("auth/session", RequestTimeout, cancellation).ConfigureAwait(false);
+            http.DefaultRequestHeaders.Add(WebHeaders.Csrf, session.Csrf);
+            var settings = await client.GetAsync<ServiceSettings>("api/settings", RequestTimeout, cancellation).ConfigureAwait(false);
+            settings.CopyTo(mirror);
+            await client.PollOnceAsync(cancellation).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            if (ex is ShareClientException or OperationCanceledException) throw;
+            throw new ShareClientException(Describe(ex), ex);
+        }
+
+        client._poller = Task.Run(() => client.PollLoopAsync(client._stop.Token));
+        return client;
+    }
+
+    /// <summary>Ends the browser's session on the service.</summary>
+    public Task SignOutAsync() => SendAsync(HttpMethod.Post, "auth/logout");
 
     // ---- polling --------------------------------------------------------------------------
 
@@ -200,6 +256,14 @@ public sealed class RemoteClient : IShareClient
 
     public void SaveUi()
     {
+        if (_storeUi is { } store)
+        {
+            string kept;
+            lock (Settings.SyncRoot) kept = JsonSerializer.Serialize(Ui, ApiJson.Options);
+            store(kept);
+            return;
+        }
+
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_uiStatePath)!);
@@ -253,9 +317,16 @@ public sealed class RemoteClient : IShareClient
         if (!info.Exists) throw new ShareClientException($"There is no file at {path}.");
         if (info.Length > MaxTorrentFileBytes) throw new ShareClientException("That file is too large to be a .torrent file.");
 
+        return await AddTorrentAsync(await File.ReadAllBytesAsync(path).ConfigureAwait(false)).ConfigureAwait(false);
+    }
+
+    public async Task<TransferSnapshot> AddTorrentAsync(byte[] torrent)
+    {
+        if (torrent.Length > MaxTorrentFileBytes) throw new ShareClientException("That file is too large to be a .torrent file.");
+
         using var request = new HttpRequestMessage(HttpMethod.Post, "api/downloads/torrent")
         {
-            Content = new ByteArrayContent(await File.ReadAllBytesAsync(path).ConfigureAwait(false)),
+            Content = new ByteArrayContent(torrent),
         };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-bittorrent");
         return await SendAsync<TransferSnapshot>(request, RequestTimeout).ConfigureAwait(false);
@@ -337,7 +408,12 @@ public sealed class RemoteClient : IShareClient
 
         using (response)
         {
-            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            if (_session && response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                _sessionEnded = true;
+                throw new SignedOutException();
+            }
+            if (!_session && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new ShareClientException("The service did not accept the token.");
 
             string? message = null;

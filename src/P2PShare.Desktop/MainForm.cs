@@ -2,34 +2,40 @@ using Majorsilence.Forms;
 using Majorsilence.Forms.Drawing;
 using P2PShare.Core;
 using P2PShare.Core.Api;
+using P2PShare.Desktop.Dialogs;
 using P2PShare.Desktop.Tabs;
 using Timer = Majorsilence.Forms.Timer;
 
 namespace P2PShare.Desktop;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
+    /// <summary>Narrower than any phone, so a window dragged small takes the phone's layout like a browser does.</summary>
+    internal static readonly System.Drawing.Size SmallestWindow = new(360, 480);
+
     private readonly IShareClient _client;
-    private readonly ToolStripStatusLabel _connectionLabel;
-    private readonly ToolStripStatusLabel _nodesLabel;
-    private readonly ToolStripStatusLabel _speedLabel;
-    private readonly ToolStripStatusLabel _indexLabel;
+    private readonly Func<Task>? _signOut;
+    private readonly Panel _statusBar;
+    private readonly Label _statusLabel;
+    private readonly Label _indexLabel;
     private readonly Timer _statusTimer;
     private readonly TabControl _tabs;
     private readonly SearchTab _searchTab;
+    private string _connectionText = "";
 
-    public MainForm(P2PShareService service) : this(new LocalClient(service)) { }
-
-    public MainForm(IShareClient client)
+    /// <param name="signOut">Ends a browser's session; null for a window, which has none.</param>
+    public MainForm(IShareClient client, Func<Task>? signOut = null)
     {
         _client = client;
+        _signOut = signOut;
         var ui = client.Ui;
 
         Text = client.IsRemote ? $"P2PShare - {client.Description}" : "P2PShare - DHT File Sharing";
         AppIdentity.Apply(this);
         // Clamped because a hand-edited settings.json can say anything.
-        ClientSize = new System.Drawing.Size(Math.Clamp(ui.WindowWidth, 820, 4000), Math.Clamp(ui.WindowHeight, 520, 2400));
-        MinimumSize = new System.Drawing.Size(820, 520);
+        ClientSize = new System.Drawing.Size(
+            Math.Clamp(ui.WindowWidth, SmallestWindow.Width, 4000), Math.Clamp(ui.WindowHeight, SmallestWindow.Height, 2400));
+        MinimumSize = SmallestWindow;
         StartPosition = FormStartPosition.CenterScreen;
         if (ui.Maximized) WindowState = FormWindowState.Maximized;
         BackColor = Theme.WindowBackground;
@@ -58,29 +64,24 @@ public sealed class MainForm : Form
             e.Handled = true;
         };
 
-        var statusStrip = new StatusStrip();
-        _connectionLabel = new ToolStripStatusLabel($"Service: {client.Description}");
-        _nodesLabel = new ToolStripStatusLabel("DHT nodes: 0");
-        _speedLabel = new ToolStripStatusLabel("↓ 0 KB/s   ↑ 0 KB/s");
-        _indexLabel = new ToolStripStatusLabel("Indexed: 0") { Spring = true, TextAlign = ContentAlignment.MiddleRight };
-        if (client.IsRemote)
-        {
-            statusStrip.Items.Add(_connectionLabel);
-            statusStrip.Items.Add(new ToolStripStatusLabel("|"));
-        }
-        statusStrip.Items.Add(_nodesLabel);
-        statusStrip.Items.Add(new ToolStripStatusLabel("|"));
-        statusStrip.Items.Add(_speedLabel);
-        statusStrip.Items.Add(_indexLabel);
-        Controls.Add(statusStrip);
+        // The framework's status strip gives every item the same fixed width, which cuts a service's
+        // address short; two labels laid out here fit any width.
+        _statusBar = new Panel { Dock = DockStyle.Bottom, Height = 24 };
+        _statusLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        _indexLabel = new Label { Dock = DockStyle.Right, Width = 130, TextAlign = ContentAlignment.MiddleRight };
+        _statusBar.Controls.Add(_statusLabel);
+        _statusBar.Controls.Add(_indexLabel);
+        Controls.Add(_statusBar);
 
         var menu = BuildMenu();
         Controls.Add(menu);
         MainMenuStrip = menu;
 
+        Resize += (_, _) => RefreshStatusBar();
         _statusTimer = new Timer { Interval = 1000 };
         _statusTimer.Tick += (_, _) => RefreshStatusBar();
         _statusTimer.Start();
+        RefreshStatusBar();
 
         FormClosing += OnFormClosing;
     }
@@ -98,13 +99,15 @@ public sealed class MainForm : Form
         var menu = new MenuStrip();
 
         var file = new ToolStripMenuItem("&File");
-        file.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
+        // A browser tab is closed by the browser; what a page offers is signing out.
+        if (_signOut is not null) file.DropDownItems.Add(new ToolStripMenuItem("&Sign out", null, async (_, _) => await _signOut()));
+        else file.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
 
         var transfers = new ToolStripMenuItem("&Transfers");
-        transfers.DropDownItems.Add(new ToolStripMenuItem("Open &Downloads Folder", null, (_, _) => OpenDownloadsFolder()));
+        transfers.DropDownItems.Add(new ToolStripMenuItem("Open &Downloads Folder", null, async (_, _) => await OpenDownloadsFolderAsync()));
 
         var help = new ToolStripMenuItem("&Help");
-        help.DropDownItems.Add(new ToolStripMenuItem("&About P2PShare", null, (_, _) => ShowAbout()));
+        help.DropDownItems.Add(new ToolStripMenuItem("&About P2PShare", null, async (_, _) => await ShowAboutAsync()));
 
         menu.Items.Add(file);
         menu.Items.Add(transfers);
@@ -112,32 +115,22 @@ public sealed class MainForm : Form
         return menu;
     }
 
-    private void OpenDownloadsFolder()
+    private async Task OpenDownloadsFolderAsync()
     {
         if (_client.IsRemote)
         {
-            MessageBox.Show(
-                $"Downloads are saved on the machine running the service, in:\n{_client.Settings.DownloadsDirectory}", "Downloads Folder");
+            await Ask.MessageAsync(
+                _tabs, $"Downloads are saved on the machine running the service, in:\n{_client.Settings.DownloadsDirectory}", "Downloads Folder");
             return;
         }
 
-        try
-        {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = _client.Settings.DownloadsDirectory,
-                UseShellExecute = true,
-            });
-        }
-        catch
-        {
-            MessageBox.Show(_client.Settings.DownloadsDirectory, "Downloads Folder");
-        }
+        if (!Shell.OpenFolder(_client.Settings.DownloadsDirectory))
+            await Ask.MessageAsync(_tabs, _client.Settings.DownloadsDirectory, "Downloads Folder");
     }
 
-    private void ShowAbout()
-    {
-        MessageBox.Show(
+    private Task ShowAboutAsync() =>
+        Ask.MessageAsync(
+            _tabs,
             "P2PShare\n\n" +
             "A file-sharing client in the spirit of the classic Napster / Kazaa / eMule era, " +
             "rebuilt on the BitTorrent mainline DHT. Search results come from a local index this " +
@@ -146,19 +139,30 @@ public sealed class MainForm : Form
             "About P2PShare",
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
-    }
 
-    internal string ConnectionText => _connectionLabel.Text;
+    internal string ConnectionText => _connectionText;
+
+    internal string StatusText => $"{_statusLabel.Text}   {_indexLabel.Text}";
 
     internal void RefreshStatusBar()
     {
         var status = _client.Status;
-        _connectionLabel.Text = _client.Problem is { } problem
+        var compact = Responsive.SizeFor(ClientSize.Width) == LayoutSize.Compact;
+        _connectionText = _client.Problem is { } problem
             ? $"Not connected to {_client.Description}: {problem}"
             : $"Connected to {_client.Description}";
-        _nodesLabel.Text = $"DHT nodes: {status.Crawler.NodeCount}";
-        _speedLabel.Text = $"↓ {P2PShareService.FormatSize(status.DownloadRateBps)}/s   ↑ {P2PShareService.FormatSize(status.UploadRateBps)}/s";
-        _indexLabel.Text = $"Indexed: {status.IndexedTorrents:N0}";
+
+        // Words rather than arrow signs: the browser's built-in fonts don't have them all.
+        var rates = $"Down {TorrentText.FormatSize(status.DownloadRateBps)}/s   Up {TorrentText.FormatSize(status.UploadRateBps)}/s";
+        var parts = new List<string>();
+        if (_client.IsRemote && (!compact || _client.Problem is not null)) parts.Add(_connectionText);
+        if (!compact) parts.Add($"DHT nodes: {status.Crawler.NodeCount}");
+        if (!compact || _client.Problem is null) parts.Add(rates);
+        var text = string.Join("   |   ", parts);
+        if (_statusLabel.Text != text) _statusLabel.Text = text;
+
+        var indexed = $"Indexed: {status.IndexedTorrents:N0}";
+        if (_indexLabel.Text != indexed) _indexLabel.Text = indexed;
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)

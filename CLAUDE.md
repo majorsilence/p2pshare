@@ -11,7 +11,9 @@ Windows: the crawler joins the DHT, the search index fills and tracker seeder co
 download has finished on the public network with the right checksum (a Debian ISO started from its
 `.torrent`; details and what it did not cover are under "Tested on a real network" below). Between
 two offline services on loopback, downloads (magnet and `.torrent`), sharing, remove, pause/resume
-and restart are tested byte for byte.
+and restart are tested byte for byte. The window also runs in a
+browser (`src/P2PShare.Web`, the same UI compiled to WebAssembly), served by the headless service
+behind user logins.
 
 ## Build / run / test
 
@@ -24,7 +26,14 @@ dotnet build
 dotnet run --project src/P2PShare.Desktop
 dotnet run --project src/P2PShare.Service   # the engine without a window; see README "Running headless"
 dotnet test
+packaging/build-web.sh artifacts/web        # the browser version; needs wasm-tools and python
+dotnet run --project src/P2PShare.Service -- --web-root artifacts/web   # then --add-user NAME for a login
 ```
+
+`dotnet build` compiles `P2PShare.Web` with a plain SDK (and warns that native libraries aren't
+linked); only a `build-web.sh` bundle can run. Without admin rights for `dotnet workload install`, the
+`mcr.microsoft.com/dotnet/sdk:10.0` container works: install the workload and `python3` in it and run
+`build-web.sh` there (add a `python` symlink).
 
 Settings, the search database, and MonoTorrent's cache (fast-resume, DHT node cache) live under
 `~/.p2pshare/`. **Run the app, from any worktree or branch, on that default folder** so they all
@@ -38,7 +47,8 @@ On Windows a running copy of the app locks its build output, so rebuilding the s
 fails until it is closed.
 
 **Releases**: push a `v1.2.3` tag (README "Releases and packages"). `.github/workflows/release.yml`
-calls `ci.yml` (`workflow_call`), builds self-contained zips for osx-arm64, win-x64, win-arm64,
+calls `ci.yml` (`workflow_call`), builds the web bundle once (job `web`; `publish.sh` copies it from
+`P2PSHARE_WEB` into `service/web`), builds self-contained zips for osx-arm64, win-x64, win-arm64,
 linux-x64 and linux-arm64 (`packaging/publish.sh`), .deb/.rpm for the window (`p2pshare`) and the
 service (`p2pshare-service`) with nfpm, a .dmg and Inno Setup installers, smoke-tests each offline,
 and attaches them to a GitHub Release; a manual run only uploads artifacts. Gotchas: the window
@@ -74,11 +84,18 @@ that stalls, say) and the shutdown grace. Both `src` projects expose internals t
 project. The UI tests render the real forms on Majorsilence.Forms' headless backend; set
 `P2PSHARE_UI_SNAPSHOTS` to a folder to keep the PNGs. The service tests start the real service
 (`ServiceHost.Build`) on `127.0.0.1:0` over an offline engine and connect a `RemoteClient` to it.
-CI (`.github/workflows/ci.yml`) runs the core and service tests on Windows and Ubuntu and the UI
-tests on Windows.
+CI (`.github/workflows/ci.yml`) runs the core and service tests on Windows and Ubuntu, the UI tests on
+Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders every tab at 360, 390,
+768 and 1280 pixels and fails if a control runs off the side. The web side is tested over loopback
+(`WebAccessTests`, `WebAccountTests`) with cheap password hashes and a fake clock.
 
 ## Architecture
 
+- `src/P2PShare.Client/` — what a window needs to talk to a service and nothing of the engine, so the
+  browser build carries no crawler, torrent engine or database: `Api/` (`IShareClient`, `ApiTypes`,
+  `RemoteClient`, `ServiceSettings`), `Settings/AppSettings.cs`, `Net/TrackerList.cs`, and the few
+  types and helpers they mention (`TransferSnapshot`, `SearchResult`, `TorrentText`). Namespaces stay
+  `P2PShare.Core.*`. Only MonoTorrent's `TorrentState` is used from it; keep engine code out.
 - `src/P2PShare.Core/` — no UI dependency, this is where almost all the interesting logic is.
   - `Dht/DhtCrawler.cs` — a from-scratch, minimal Mainline DHT (BEP 5) node using
     `MonoTorrent.BEncoding` for message encode/decode. It bootstraps from public routers, does
@@ -111,13 +128,15 @@ tests on Windows.
     `LookupWorkers`, `LookupTimeoutSeconds`, `MaxHalfOpenConnections` and `MaxConnections` set how
     hard the background lookups work (defaults 48 / 12 s / 96 / 400; JSON only, not on the Settings
     tab; clamped in `P2PShareService`, workers to 64).
-  - `Api/` — what lets the engine run elsewhere. `IShareClient` is everything the window needs;
-    `LocalClient` wraps `P2PShareService`, `RemoteClient` calls a service over HTTP (a loop polls
-    `/api/overview` and `/api/activity` once a second and keeps the answer, so the properties the
-    window reads each second never wait on the network). `ApiTypes.cs` is the one definition of the
-    wire types and `ApiJson.Options` of the JSON; `ServiceSettings` is the short list of settings a
-    client may change. `ServiceDiscovery` holds the token (`service-token`), the running-service
-    marker (`service.json`) and `InstanceLock` (`instance.lock`, one engine per data folder).
+  - `Api/` — `LocalClient` wraps `P2PShareService` as an `IShareClient`; `ServiceDiscovery` holds the
+    token (`service-token`), the running-service marker (`service.json`) and `InstanceLock`
+    (`instance.lock`, one engine per data folder). The rest of what lets the engine run elsewhere is in
+    `P2PShare.Client`: `IShareClient` is everything the window needs; `RemoteClient` calls a service
+    over HTTP (a loop polls `/api/overview` and `/api/activity` once a second and keeps the answer, so
+    the properties the window reads each second never wait on the network), with the token or, in a
+    browser, with the session cookie and CSRF header (`ConnectSessionAsync`). `ApiTypes.cs` is the one
+    definition of the wire types and `ApiJson.Options` of the JSON; `ServiceSettings` is the short list
+    of settings a client may change.
   - `Util/ExpiringSet.cs` — size-capped, time-limited "already tried" set.
   - `P2PShareService.cs` — the only class the UI talks to. Wires crawler → bounded-channel resolver
     worker pool → search index, runs the scrape loop and port mapper, and restores downloads and
@@ -127,13 +146,21 @@ tests on Windows.
     `PruneIndexAsync` runs two minutes after start and every ten minutes, and on "Prune now";
     pruned hashes go in `_pruned` for a week so they are not looked up again at once.
 - `src/P2PShare.Service/` — the headless host (ASP.NET Core, `UseSystemd`, `UseWindowsService`).
-  `ServiceApi.cs` maps the endpoints behind a token check, `ServiceHost.Build` makes the web app
+  `Web/` is the browser side: `UserStore` (`users.json`, PBKDF2-SHA256 600k), `SessionStore` (hashed
+  tokens in memory, 12 h idle / 7 days), `LoginThrottle` (5 per name, 20 per address / 15 min),
+  `WebAccess` (`/auth/*`, the embedded sign-in page, and the files of the `web` folder for signed-in
+  browsers), `UserCommands` (`--add-user` and friends). `--no-web` turns it all off.
+  `ServiceApi.cs` maps the endpoints behind the credential check, `ServiceHost.Build` makes the web app
   (tests use it with their own service), `ServiceOptions` parses `--urls` and refuses plain http on a
   non-loopback address, `Program.cs` takes the instance lock, starts the engine and writes
   `service.json` once the port is open.
-- `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend only so far — see
-  README's "Other platforms" section for how to add Android/WASM/iOS heads from the same code).
-  One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
+- `src/P2PShare.Web/` — the browser head: compiles the UI sources below (linked, minus the
+  desktop-only files) to WebAssembly. `Program.cs` connects with the page's session and goes to
+  `/login` when it ends; window state goes to `localStorage`.
+- `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend), also compiled into the
+  browser head. `Responsive.cs` holds the breakpoints (600/840) and the toolbar and column layout each
+  tab runs when its width changes. `LocalEngine.cs` holds what only the desktop build has (the
+  `P2PShareService` constructors, a blocking test helper). One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
   calls in `UiHelpers.cs`. `AppIdentity.Apply` gives a top-level window the icon (embedded from
   `assets/p2pshare.ico`). The macOS menu bar says "Avalonia Application": Majorsilence.Forms starts
   Avalonia internally (`AvaloniaBootstrap` is internal) without a name, and setting
@@ -172,8 +199,13 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   while is a `Task`. Don't call `Settings.Save()` from the window: a remote window's copy of the
   settings is not the service's file, and a stale local copy could overwrite it. Use
   `SaveSettingsAsync()`, and `SaveUi()` for the window's own state, which never goes to a service.
-- **Every `/api` route needs the token and nothing is served outside `/api`**, not even a ping.
-  A remote caller must not make the service read a path it names: `POST /api/downloads` takes a
+- **Every `/api` route needs credentials** (the token, or a signed-in browser's session), and
+  **outside `/api` only the browser side serves anything**, a deliberate, narrow exception: the sign-in
+  page (embedded, saying nothing about the engine) and `/auth/*`; and, only with a valid session,
+  static files from the `web` folder (no paths out of it, no dot-files, web file types only). A change
+  made with the cookie also needs the CSRF header and a matching `Origin`; a bearer request needs
+  neither. Not even a ping for anyone else.
+- A remote caller must not make the service read a path it names: `POST /api/downloads` takes a
   magnet link or info-hash only (a `.torrent` is uploaded, validated, saved under a name the service
   picks), and the token check compares hashes in constant time. A non-loopback `http` address is
   refused by both the service and the window unless the owner opts in.
@@ -188,6 +220,13 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - A magnet link copied for a *download* must not include trackers: a private tracker's address holds
   the user's passkey.
 - Hand the shell folders only (`Shell.OpenFolder`), never a file path built from torrent contents.
+
+- **The UI sources compile for the browser too** (`P2PShare.Web`): no engine types in them
+  (`P2PShare.Core`'s engine assembly isn't referenced; use `TorrentText`, not `P2PShareService`), no
+  blocking calls (`MessageBox.Show`, `ShowDialog`, `.Wait()`, `Thread.Sleep` throw or freeze a browser;
+  use `Dialogs/Ask.cs`), and anything a browser can't do (processes, paths) guarded by
+  `OperatingSystem.IsBrowser()` or kept in `LocalEngine.cs`. Lay out from `Responsive`, not from
+  fixed coordinates.
 
 ## Non-obvious gotchas found the hard way
 
@@ -271,8 +310,29 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   the bound in `TorrentEngine.DisposeAsync` gets the app out (`BoundedShutdownTests` stalls an
   `IPieceWriter` from `Factories.WithPieceWriterCreator`; without the bound it hangs past 30 s).
 
+### Browser (WebAssembly)
+
+- **Use the latest Majorsilence.Forms**, and fix framework gaps upstream with a pull request.
+- A bundle without `wasm-tools` loads and then stays blank: SkiaSharp's native library isn't linked
+  (`TypeInitialization_Type, SkiaSharp.SKImageInfo` in the console). `build-web.sh` checks the size of
+  `dotnet.native.wasm` for this.
+- Reflection-based JSON is off and trimming strips record constructors: `JsonSerializerIsReflectionEnabledByDefault`
+  and `TrimmerRootAssembly P2PShare.Client` keep the client working.
+- The framework's accessibility and inserted-text scripts load from `data:` URLs, so the page's
+  Content-Security-Policy needs `data:` in `script-src`.
+- Up to 26.11.20, text inserted without a key press (emoji picker, dictation, some phone keyboards'
+  digits) never reaches a text box, and the mouse wheel scrolls nothing in a browser (the delta isn't
+  converted to WinForms units). Both are merged upstream (Majorsilence.Forms #764 and #765, 7 December
+  2026) but not in a release yet: take the first one after 26.11.20.
+- Browser pane phone emulation (width under 768) reports a pixel ratio of 2 but sizes the canvas at 1x,
+  so everything looks twice as big. It is the emulation, not the app: check with `devicePixelRatio`
+  forced to 1 before the app starts. Touch scrolling can be exercised with synthetic touch
+  `PointerEvent`s.
+
 ### Majorsilence.Forms
 
+- Status strip items are a fixed 120 px unless the app calls `Application.SetDefaultFont`; the main
+  window uses its own two labels instead.
 - **Majorsilence.Forms (Avalonia backend) docks children in the order they're added — opposite of
   classic WinForms convention.** A `Dock = DockStyle.Fill` control must be added to `Controls`
   *first*, then `Dock.Top`/`Dock.Bottom` bars added after it — otherwise the fill control's header
@@ -295,7 +355,7 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - The headless renderer used by the tests keeps showing what it first drew: a later change to a
   `Label` or `TextBox`, or a tab chosen from code, doesn't appear in the PNG. Assert on properties,
   and judge appearance in the real window.
-- The framework is genuinely beta (NuGet `Majorsilence.Forms` 26.11.18 at time of writing). If a
+- The framework is genuinely beta (NuGet `Majorsilence.Forms` 26.11.20 at time of writing). If a
   control behaves oddly, don't assume it's your code first — reflect on the installed assembly
   (`typeof(Majorsilence.Forms.Whatever).Assembly.GetExportedTypes()` / `GetMethods()`) to check the
   real API surface rather than trusting memory of classic WinForms, and sanity-check suspicious
@@ -376,8 +436,14 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - Each lookup is given up to four trackers but announces to one (one tier, see MonoTorrent above), so
   at ~4 lookups a second each of the six built-in trackers sees a lookup every second or two (a start
   and a stop announce each).
-- Android/iOS/WebAssembly heads aren't scaffolded (README explains how to add them via
-  `dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS`).
+- Android and iOS heads aren't scaffolded (README "Other platforms").
+- **The browser version is new.** Checked in the app's Chromium pane at phone, tablet and desktop
+  sizes, with synthetic touch for scrolling; not on a real phone, Safari or Firefox, and not over https
+  or behind a real proxy. About 8 MB to load (brotli). Sessions don't survive a restart, there are no
+  roles or password change in the page, and some characters (the arrows the window used) have no glyph
+  in the browser's built-in fonts.
+- The Linux service package's web checks (`smoke-test-service.sh`) and the release's `web` job have not
+  run on GitHub yet.
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
   over loopback, indexed real torrents and finished a real download started through the API (see
   "Tested on a real network"); the tests cover the API and the client end to end. Not
@@ -386,8 +452,8 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   looking at the window while connected to a service. A force-killed service leaves its UPnP mapping
   until the lease lapses (a graceful stop removes it) and a stale `service.json`, which `FindLocal`
   ignores because it checks the process is alive.
-- Headless limits: one token and no users; the window polls once a second (no push); the service logs
-  one line per indexed torrent only at debug level; `ShareAsync` lets a token holder share any path
+- Headless limits: one token for windows and scripts, and web logins that all have full control; the
+  window polls once a second (no push); the service logs one line per indexed torrent only at debug level; `ShareAsync` lets a token holder share any path
   the service's user can read, by design (the token is full control of what the machine shares).
 - `DhtCrawler`'s routing table is a flat capped dictionary, not real Kademlia k-buckets — fine for a
   crawler (the goal is maximum exposure to passing traffic, not efficient routing), but worth

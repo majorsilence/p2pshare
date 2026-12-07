@@ -54,6 +54,9 @@ public interface IShareClient : IAsyncDisposable
     /// <summary>Starts a download from a .torrent file on this machine (it is sent to a remote service).</summary>
     Task<TransferSnapshot> AddTorrentFileAsync(string path);
 
+    /// <summary>Starts a download from a .torrent file's contents, as a browser hands them over.</summary>
+    Task<TransferSnapshot> AddTorrentAsync(byte[] torrent);
+
     /// <summary>Shares a file or folder. <paramref name="path"/> is on the machine the engine runs on.</summary>
     Task<bool> ShareAsync(string path);
 

@@ -10,6 +10,9 @@ Uno/GTK4-backed cross-platform UI toolkit — desktop today, with Android/iOS/We
 same codebase can target) and [MonoTorrent](https://github.com/alanmcgovern/monotorrent) (the
 BitTorrent engine: real DHT peer discovery, magnet links, piece transfer, torrent creation).
 
+The same window runs on the desktop and in a web browser: the headless service can serve it as a web
+page, behind a login, for phones, tablets and computers (see [From a browser](#from-a-browser)).
+
 ## How search actually works
 
 Classic Napster/Kazaa/eMule each had their own kind of central or semi-central index. This app has
@@ -183,6 +186,12 @@ to download; untick the option on the Settings tab if you would rather not.
 
 ```
 src/
+  P2PShare.Client/            What a window needs to talk to a service, and nothing of the engine
+    Api/IShareClient.cs       What the window needs from an engine, wherever it runs
+    Api/RemoteClient.cs       The engine in a headless service, over HTTP (token or browser session)
+    Api/ApiTypes.cs           The wire types, the one definition of the contract
+    Settings/AppSettings.cs   JSON-persisted settings, saved atomically; remembers downloads and shares
+    Net/TrackerList.cs        Built-in, user-editable list of tracker announce URLs
   P2PShare.Core/              Engine library, no UI dependency
     Dht/DhtCrawler.cs         Mainline DHT node + passive info-hash observation
     Dht/NodeId.cs             160-bit DHT node/info-hash type
@@ -191,21 +200,20 @@ src/
     Engine/PeerHints.cs       Peers that announced a torrent, kept briefly for its lookup
     Net/HintTracker.cs        UDP tracker on 127.0.0.1 that hands those peers to a lookup
     Net/PortMapper.cs         Asks the router (UPnP / NAT-PMP) to forward the crawler's UDP port
-    Net/TrackerList.cs        Built-in, user-editable list of tracker announce URLs
     Net/TrackerScraper.cs     Seeder/leecher counts from UDP and HTTP tracker scrapes
     Search/SearchIndex.cs     SQLite + FTS5 local search index (thread-safe)
     Search/ContentClassifier.cs  Guesses each torrent's category
-    Settings/AppSettings.cs   JSON-persisted settings, saved atomically; remembers downloads and shares
     Util/ExpiringSet.cs       Size-capped, time-limited "seen recently" set
-    Api/IShareClient.cs       What the window needs from an engine, wherever it runs
     Api/LocalClient.cs        The engine inside this process
-    Api/RemoteClient.cs       The engine in a headless service, over HTTP
     Api/ServiceDiscovery.cs   The service's token, finding a running one, one engine per data folder
     P2PShareService.cs        Wires the crawler -> metadata resolver -> search index together
   P2PShare.Service/            Headless host: the engine without a window, plus its HTTP API
-    ServiceApi.cs              The endpoints, and the token check in front of all of them
+    ServiceApi.cs              The endpoints, and the credential check in front of all of them
+    Web/                       Browser logins: users, sessions, lock-out, the sign-in page and the interface's files
     ServiceHost.cs / Program.cs  Kestrel, systemd and Windows service hosting
-  P2PShare.Desktop/            Majorsilence.Forms UI (desktop today; see "Other platforms" below)
+  P2PShare.Web/                The window compiled to WebAssembly (the browser version of it)
+  P2PShare.Desktop/            Majorsilence.Forms UI, also compiled into P2PShare.Web
+    Responsive.cs              The phone/tablet/desktop breakpoints and how toolbars and lists follow them
     MainForm.cs                Shell: menu, status bar, tab strip
     Tabs/SearchTab.cs           Query box + results list + download/copy-magnet
     Tabs/DownloadsTab.cs        Active transfers: progress, speed, pause/resume/remove
@@ -221,6 +229,7 @@ deploy/
 assets/                       The app icon: p2pshare.svg and the .ico, .icns and PNGs made from it
 packaging/                    Release packaging, run by .github/workflows/release.yml
   publish.sh                  Self-contained publish of the window and the service, and the zip
+  build-web.sh                The browser version of the window, for the service's "web" folder
   linux/                      .deb and .rpm (nfpm configs, maintainer scripts, .desktop entry)
   macos/                      P2PShare.app and the .dmg
   windows/                    Inno Setup installer, install-service.ps1 / uninstall-service.ps1
@@ -292,6 +301,8 @@ the zip). See [Releases and packages](#releases-and-packages).
   machine writes it, the downloads folder is typed too, and Open folder says where a folder is
   instead of opening it. A `.torrent` file picked in the window is uploaded. The service refuses to
   treat a path as a download, so a caller can't probe which files exist on it.
+- **From a browser** the same service offers the window as a web page: see
+  [From a browser](#from-a-browser).
 - **On Linux**, `deploy/p2pshare.service` is a systemd unit (`Type=notify`, its own user, nothing
   outside its data folder writable). The `p2pshare-service` package installs it; to install it by
   hand, the commands are at the top of the file.
@@ -328,6 +339,84 @@ restarted by an upgrade, stopped by removal), and the Windows installer with its
 Windows Server (registered, running, answering, data folder locked down, removed on uninstall).
 Neither has been run on someone's own machine yet. See "Known limitations".
 
+### From a browser
+
+The service serves the window as a web page, so a server running the engine can be used from a phone,
+tablet or computer. It is the same window, compiled to WebAssembly (about 8 MB to download the first
+time, over brotli; the browser then keeps it), laid out for the screen it is on: a phone gets one
+column of buttons and the name, size and seeders of a result; a tablet and a laptop get more columns.
+
+A page like that needs the same protection as the token: **nothing is shown and no engine call is
+made until a user has logged in.** Logins are separate from the token. The token stays what the
+window (`--connect`) and scripts use; a person in a browser has a user name and password. The release
+packages for the service include the web page; from source, build it once with
+`packaging/build-web.sh` (needs `dotnet workload install wasm-tools` and python) and point the service
+at it:
+
+```bash
+packaging/build-web.sh artifacts/web
+dotnet run --project src/P2PShare.Service -- --web-root artifacts/web
+```
+
+```bash
+sudo p2pshare-service --add-user alice            # package install: asks for the password, as the service's user
+P2PShare.Service --add-user alice                  # from a zip or a build, for the data folder in P2PSHARE_HOME
+P2PShare.Service --set-password alice | --remove-user alice | --list-users
+```
+
+Until there is a user, no browser can log in (the service logs a warning saying so). The command
+works while the service runs, which notices the change by itself; removing a user ends their
+sessions. A password is at least 10 characters. Piped input works for scripts
+(`echo "$PASSWORD" | P2PShare.Service --add-user alice`), but a password on a command line or in
+the environment is visible to other users of the machine, so there is deliberately no option for that.
+
+- **What a browser can reach before logging in** is the sign-in page (`/login` and its two small
+  files, built into the service, saying nothing about the engine) and `POST /auth/login`. Everything
+  else answers 404 (a browser asking for a page is redirected to the sign-in page), and every `/api`
+  route answers 401. `--no-web` turns all of it off: only `/api`, only with the token.
+- **After logging in** the service serves the web interface's files (the `web` folder next to the
+  service, or `--web-root DIR`) and the `/api` routes accept the session cookie too. Only static
+  files from that folder are served: nothing outside it, no dot-files, only web file types, and a
+  path that tries to leave the folder (`..`, encoded slashes, back slashes) is refused. The same
+  folder holds `.br` and `.gz` copies that the browser is sent when it accepts them.
+- **The login** is a random 256-bit session in an `HttpOnly`, `SameSite=Strict` cookie (`Secure`
+  whenever the page isn't opened on this very machine); only a SHA-256 of it is kept, in memory. It
+  ends after 12 hours unused, 7 days after login, on logout, when the user is removed, and when the
+  service restarts. Passwords are stored as PBKDF2-HMAC-SHA256 with 600,000 rounds and a random salt
+  each in `users.json` in the data folder (owner-only on Linux and macOS). A wrong name and a wrong
+  password get the same answer and cost the same time.
+- **Guessing is slowed down:** 5 failed logins for a name, or 20 from one address (an IPv6 address
+  counts as its /64), lock that name or address out for 15 minutes, even for the right password
+  (answer 429 with `Retry-After`). This costs a real user a wait if someone is hammering their name; the
+  service log says so ("Failed web login", "locked for a while").
+- **Forged requests:** a change made with the cookie (anything but GET) must also carry the
+  `X-P2PShare-CSRF` header (a per-session secret the page gets from `POST /auth/login` and
+  `GET /auth/session`) and, if the browser sends an `Origin`, it must be the page's own address. A
+  request with the token needs neither, since a browser never sends that by itself.
+- **https is required** for another machine, as for the token: the service refuses plain http on a
+  non-loopback address, because passwords would cross the network in clear. Two ways:
+  - *The service itself:* `P2PShare.Service --urls https://0.0.0.0:7443` with a certificate in
+    `Kestrel__Certificates__Default__Path` (a `.pfx`/`.pem`) and `Kestrel__Certificates__Default__Password`,
+    for example in the systemd unit's `Environment=`. A Let's Encrypt certificate has to be turned into
+    a `.pfx` (`openssl pkcs12 -export`) or `Kestrel__Certificates__Default__KeyPath` (the PEM key)
+    set beside `__Path`, and the service restarted when it is renewed.
+  - *A reverse proxy* on the same machine that ends https and talks to `http://127.0.0.1:6980`
+    (leave the service on loopback; no `--allow-insecure-remote` needed). It must pass the `Host`
+    header on, and the client's address and scheme in `X-Forwarded-For` / `-Proto` / `-Host` (the
+    service believes those headers only from a proxy on this machine, or from one named with
+    `--trusted-proxy ADDRESS` when it listens on a network address with `--allow-insecure-remote`).
+    Caddy: `files.example.org { reverse_proxy 127.0.0.1:6980 }`. nginx:
+    `location / { proxy_pass http://127.0.0.1:6980; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; client_max_body_size 6m; }`
+    (the service accepts a `.torrent` upload of up to 5 MB).
+  - *An SSH tunnel* works as ever: `ssh -L 6980:127.0.0.1:6980 server`, then open `http://127.0.0.1:6980`
+    (or `localhost`) in the browser on your own machine.
+
+In the browser a few things differ from the window: **Share** and the downloads folder ask for a path
+on the service's machine (as in any remote window), **Open folder** says where a folder is instead of
+opening it, and the **File** menu offers **Sign out**. Copying a magnet link needs the browser to allow
+clipboard access, which it only does over https (or on localhost). Adding a `.torrent` opens the
+browser's own file picker.
+
 ### Using the window
 
 - **Search** runs as you type. Click a column header to sort the whole index by it, click again to
@@ -339,7 +428,10 @@ Neither has been run on someone's own machine yet. See "Known limitations".
   copied for a download leaves trackers out, because a tracker address can contain a private key.
 - Keys: **Ctrl+F** search, **Enter** download the selected result, **Esc** clear the search box,
   **F5** refresh, **Delete** remove a transfer (it asks first).
-- The window size, tab, category, "Hide adult" and sort order are remembered.
+- The window size, tab, category, "Hide adult" and sort order are remembered (a browser keeps them in
+  its own storage).
+- **The layout follows the width**, in the window as in the browser: under 600 pixels it is a phone's
+  (stacked buttons, fewer columns), and from 840 every column shows. Drag the window narrow to see it.
 - **Network** shows how big the index is and how it is limited; see "Keeping the index to a size".
 
 ## Tests
@@ -356,7 +448,9 @@ first release, and `P2PShareService` end to end with DHT/UPnP/LAN discovery swit
 other through a fake tracker: a shared folder downloaded from its magnet link and compared byte for
 byte, remove and add again, pause and resume, a half-finished download carried through a restart,
 and shutdown giving up on a disk that never answers. The UI tests build every tab on the offscreen
-backend and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to a folder to keep those images.
+backend, at phone, tablet and laptop widths too, and render it to a PNG; set `P2PSHARE_UI_SNAPSHOTS` to
+a folder to keep those images. The service tests also drive the web side over loopback: logging in,
+lock-out, forged requests, the files served and the paths that must not be.
 
 ## Releases and packages
 
@@ -365,7 +459,7 @@ published into separate folders because they use different versions of some fram
 
 | Package | What it installs |
 | --- | --- |
-| `p2pshare-<version>-<runtime>.zip` (osx-arm64, win-x64, win-arm64, linux-x64, linux-arm64) | `desktop/` (the window) and `service/` (the headless engine), plus `install-service.ps1` on Windows and the systemd unit on Linux. Nothing is installed. |
+| `p2pshare-<version>-<runtime>.zip` (osx-arm64, win-x64, win-arm64, linux-x64, linux-arm64) | `desktop/` (the window) and `service/` (the headless engine, with the web page in `service/web`), plus `install-service.ps1` on Windows and the systemd unit on Linux. Nothing is installed. |
 | `p2pshare-<version>-win-x64-setup.exe`, `-win-arm64-setup.exe` | The window in `C:\Program Files\P2PShare`, the service in its `service` folder, a Start-menu shortcut, and optionally the Windows service (`install-service.ps1`). Uninstalling stops and removes the service; `C:\ProgramData\P2PShare` stays. Not code-signed, so SmartScreen warns. |
 | `p2pshare-<version>-osx-arm64.dmg` | `P2PShare.app` (the window) to drag into Applications. Signed ad hoc only and not notarized: macOS asks you to allow it (System Settings > Privacy & Security > Open Anyway, or `xattr -dr com.apple.quarantine /Applications/P2PShare.app`). The service is in the zip. |
 | `p2pshare_<version>_<arch>.deb`, `p2pshare-<version>.<arch>.rpm` | The window in `/opt/p2pshare/desktop`, the `p2pshare` command and a menu entry. |
@@ -373,11 +467,12 @@ published into separate folders because they use different versions of some fram
 
 **Cutting a release.** Push a tag: `git tag v1.2.3 && git push origin v1.2.3` (or `v1.2.3-beta.1`,
 published as a pre-release). `.github/workflows/release.yml` takes the version from the tag, runs
-the test suite, builds every package, installs and starts each on a fresh runner (offline: the
+the test suite, builds the web page once (`packaging/build-web.sh`) and then every package, installs and starts each on a fresh runner (offline: the
 service's network is cut and the window is pointed at a closed local port), and then creates the
 GitHub Release with the packages and `SHA256SUMS.txt`. Running the workflow by hand (Actions >
 Release > Run workflow, with an optional version) builds and tests the same packages and keeps them
-as workflow artifacts without releasing anything. To build one locally:
+as workflow artifacts without releasing anything. To build one locally (`publish.sh` builds the web
+page too, which needs the wasm-tools workload, unless `P2PSHARE_WEB` names one already built):
 `packaging/publish.sh linux-x64 1.2.3`, then `packaging/linux/build-packages.sh linux-x64 1.2.3`
 (needs nfpm), `packaging/macos/build-dmg.sh 1.2.3` (on a Mac) or
 `packaging/windows/build-installer.ps1 -Rid win-x64 -Version 1.2.3` (needs Inno Setup 6); output
@@ -433,26 +528,36 @@ goes to `artifacts/dist`.
 - **The macOS menu bar says "Avalonia Application"** instead of P2PShare: the UI framework starts
   Avalonia without the app's name and offers no way to give it one yet.
 - **The UI was verified headlessly**, not by clicking through a real Avalonia window.
+- **The browser version is new.** It was checked in a desktop Chromium at phone, tablet and desktop
+  sizes, not on a real phone or in Safari or Firefox. It is about 8 MB to load the first time, draws
+  everything on a canvas (so find-in-page and text selection work only through the accessibility
+  mirror), and some characters its built-in fonts lack show as boxes. With Majorsilence.Forms 26.11.20
+  the mouse wheel doesn't scroll in the browser (touch and the scroll bars do), and text from an emoji
+  picker or dictation doesn't arrive. Both are fixed in the framework and need its next release.
+- **The web page's Content-Security-Policy allows `data:` scripts**, because the UI toolkit loads its
+  own two browser scripts that way.
 - **Headless mode is new.** It has been run from a console on Windows and tested over loopback, but
   not as a systemd or Windows service, not over https with a certificate, not with a window on another
-  machine, and the window has not been looked at while connected to one. It has one token (no users),
-  and the window polls once a second rather than being pushed changes.
+  machine, and the window has not been looked at while connected to one. The window and scripts share
+  one token; only browsers have users, and every user has full control (there are no roles). The
+  window and the web page poll once a second rather than being pushed changes. Sessions are kept in
+  memory, so a restart signs everyone out, and a password is changed on the server, not in the page.
 
 ## Other platforms ("progressive desktop/mobile")
 
-The UI code in `P2PShare.Desktop` is plain Majorsilence.Forms — the same `Form`/`Control` code runs
-on whichever backend hosts it. This build only wires up the desktop (Avalonia) head, since that's
-what this environment could install and test. To add the other heads the framework supports:
+The UI code in `P2PShare.Desktop` is plain Majorsilence.Forms, and the same code runs on whichever
+backend hosts it. Two heads exist: the desktop one (Avalonia) and the browser one (`P2PShare.Web`,
+WebAssembly), which compiles the window's sources and talks to a service. Android and iOS heads aren't
+scaffolded; the framework's template shows their shape:
 
 ```bash
 dotnet new install Majorsilence.Forms.Templates
-dotnet new majorsilenceforms --IncludeAndroid --IncludeWasm --IncludeiOS
+dotnet new majorsilenceforms --IncludeAndroid --IncludeiOS
 ```
 
-...and point the generated Android/WASM/iOS head projects at `P2PShare.Core` and the `Tabs/*`
-classes instead of writing new UI. Per the framework's own compatibility notes (as of this build):
-WebAssembly is the most mature non-desktop target ("Working"), Android is "Growing" (boots, touch
-works, keyboard/rotation less exercised), iOS is "Early" (compiles, not yet run on a device).
+...and point them at `P2PShare.Client` and the UI sources, as `P2PShare.Web` does. A mobile app would
+talk to a service too: the engine itself doesn't run well on a phone. Per the framework's own notes,
+Android is "Growing" (boots, touch works, keyboard/rotation less exercised) and iOS is "Early".
 
 ## A note on this build's environment
 

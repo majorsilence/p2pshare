@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What a window needs to talk to a service, and nothing of the engine: the API types, the remote
+       client and the few types they mention. The browser build of the window references only this, so it
+       carries no DHT crawler, torrent engine or database. The namespaces stay P2PShare.Core.*. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>P2PShare.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Only its TorrentState enum (TransferSnapshot); trimming drops the rest from a browser build. -->
+    <PackageReference Include="MonoTorrent" Version="3.0.2" />
+  </ItemGroup>
+
+</Project>

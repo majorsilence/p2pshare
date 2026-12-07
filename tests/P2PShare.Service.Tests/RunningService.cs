@@ -5,8 +5,19 @@ using P2PShare.Core;
 using P2PShare.Core.Api;
 using P2PShare.Core.Settings;
 using P2PShare.Service;
+using P2PShare.Service.Web;
 
 namespace P2PShare.Service.Tests;
+
+/// <summary>A clock the tests move by hand, so sessions and lock-outs can expire without waiting.</summary>
+internal sealed class FakeClock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public void Advance(TimeSpan by) => _now += by;
+}
 
 /// <summary>
 /// A real service on a loopback port, with the engine switched to offline mode, for a client to talk
@@ -29,13 +40,23 @@ internal sealed class RunningService : IAsyncDisposable
 
     public string Directory { get; }
 
+    /// <summary>The web logins, when the service was started with the web interface on. Hashes are cheap here (1,000 rounds), so tests are quick.</summary>
+    public UserStore Users { get; private set; } = null!;
+
+    public FakeClock Clock { get; } = new();
+
+    /// <summary>Where this service looks for the web interface's files.</summary>
+    public string WebRoot => Path.Combine(Directory, "web");
+
+    private WebAccessOptions? _web;
+
     public P2PShareService Service { get; }
 
     public Uri Address { get; private set; }
 
     public string File(string name) => Path.Combine(Directory, name);
 
-    public static async Task<RunningService> StartAsync(bool startEngine = false)
+    public static async Task<RunningService> StartAsync(bool startEngine = false, bool web = false)
     {
         var directory = Path.Combine(Path.GetTempPath(), "p2pshare-service-tests", Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(directory);
@@ -48,9 +69,24 @@ internal sealed class RunningService : IAsyncDisposable
         var service = new P2PShareService(settings, enableNetwork: false);
         if (startEngine) await service.StartAsync();
 
-        var app = ServiceHost.Build(new[] { "http://127.0.0.1:0" }, service, Token);
-        await app.StartAsync();
-        return new RunningService(directory, service, app, new Uri(app.Urls.First()));
+        var running = new RunningService(directory, service, null!, null!);
+        if (web)
+        {
+            running.Users = new UserStore(directory, iterations: 1_000);
+            running._web = new WebAccessOptions
+            {
+                Users = running.Users,
+                WebRoot = running.WebRoot,
+                Clock = running.Clock,
+                Sessions = new SessionStore(running.Clock),
+                Throttle = new LoginThrottle(running.Clock),
+            };
+        }
+
+        running._app = ServiceHost.Build(new[] { "http://127.0.0.1:0" }, service, Token, running._web);
+        await running._app.StartAsync();
+        running.Address = new Uri(running._app.Urls.First());
+        return running;
     }
 
     public async Task<RemoteClient> ConnectAsync(string? token = null) =>
@@ -72,7 +108,7 @@ internal sealed class RunningService : IAsyncDisposable
     /// <summary>Starts answering again on the same address, as a restarted service would.</summary>
     public async Task ResumeListeningAsync()
     {
-        _app = ServiceHost.Build(new[] { Address.GetLeftPart(UriPartial.Authority) }, Service, Token);
+        _app = ServiceHost.Build(new[] { Address.GetLeftPart(UriPartial.Authority) }, Service, Token, _web);
         await _app.StartAsync();
     }
 

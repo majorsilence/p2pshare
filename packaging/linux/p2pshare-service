@@ -1,5 +1,21 @@
 #!/bin/sh
-# Runs the P2PShare engine installed by the p2pshare-service package, e.g. --print-token or --help.
-# The system service itself is started by systemd (p2pshare.service), as the p2pshare user; to see
-# its token: sudo cat /var/lib/p2pshare/.p2pshare/service-token
-exec /opt/p2pshare/service/P2PShare.Service "$@"
+# Runs the P2PShare engine's command line as the user the service runs as, on the service's data,
+# e.g.:  sudo p2pshare-service --add-user alice     (web logins: asks for the password)
+#        sudo p2pshare-service --list-users
+#        sudo p2pshare-service --print-token
+# The system service itself is started by systemd (p2pshare.service).
+#
+# It has to be that user: users.json and the token are kept owner-only, so a login created as root
+# would be a file the service can't read.
+service=/opt/p2pshare/service/P2PShare.Service
+home=/var/lib/p2pshare/.p2pshare
+
+if [ "$(id -u)" = 0 ]; then
+    # runuser keeps the terminal, so the password prompt works.
+    exec runuser -u p2pshare -- env "P2PSHARE_HOME=$home" "$service" "$@"
+elif [ "$(id -un)" = p2pshare ]; then
+    P2PSHARE_HOME=$home exec "$service" "$@"
+fi
+
+echo "Run this as root: sudo p2pshare-service $*" >&2
+exit 1

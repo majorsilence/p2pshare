@@ -7,7 +7,7 @@ using P2PShare.Desktop.Dialogs;
 
 namespace P2PShare.Desktop.Tabs;
 
-public sealed class SettingsTab : UserControl
+public sealed partial class SettingsTab : UserControl
 {
     private readonly IShareClient _client;
     private readonly TextBox _downloadsPath;
@@ -20,38 +20,36 @@ public sealed class SettingsTab : UserControl
     private readonly CheckBox _trackersForLookups;
     private readonly CheckBox _seederCounts;
 
-    public SettingsTab(P2PShareService service) : this(new LocalClient(service)) { }
-
     public SettingsTab(IShareClient client)
     {
         _client = client;
         BackColor = Theme.PanelBackground;
         AutoScroll = true;
 
-        var downloadsGroup = new GroupBox { Left = 12, Top = 12, Width = 700, Height = 70, Text = "Downloads" };
-        _downloadsPath = new TextBox { Left = 12, Top = 28, Width = 500, ReadOnly = true, Text = client.Settings.DownloadsDirectory };
-        var browse = new Button { Left = 520, Top = 26, Width = 100, Height = 26, Text = "Change..." };
+        var downloadsGroup = new GroupBox { Text = "Downloads" };
+        _downloadsPath = new TextBox { ReadOnly = true, Text = client.Settings.DownloadsDirectory };
+        var browse = new Button { Text = "Change..." };
         browse.Click += (_, _) => ChangeDownloadsFolder();
         downloadsGroup.Controls.Add(_downloadsPath);
         downloadsGroup.Controls.Add(browse);
 
-        var bandwidthGroup = new GroupBox { Left = 12, Top = 90, Width = 700, Height = 66, Text = "Bandwidth limits (0 = unlimited)" };
-        var maxDownLabel = new Label { Left = 12, Top = 30, Width = 160, Text = "Max download (KB/s):" };
-        _maxDownload = new NumericUpDown { Left = 180, Top = 28, Width = 100, Maximum = 1_000_000, Value = Clamp(client.Settings.MaxDownloadKBps, 0, 1_000_000) };
-        var maxUpLabel = new Label { Left = 300, Top = 30, Width = 150, Text = "Max upload (KB/s):" };
-        _maxUpload = new NumericUpDown { Left = 460, Top = 28, Width = 100, Maximum = 1_000_000, Value = Clamp(client.Settings.MaxUploadKBps, 0, 1_000_000) };
+        var bandwidthGroup = new GroupBox { Text = "Bandwidth limits (0 = unlimited)" };
+        var maxDownLabel = new Label { Text = "Max download (KB/s):" };
+        _maxDownload = new NumericUpDown { Maximum = 1_000_000, Value = Clamp(client.Settings.MaxDownloadKBps, 0, 1_000_000) };
+        var maxUpLabel = new Label { Text = "Max upload (KB/s):" };
+        _maxUpload = new NumericUpDown { Maximum = 1_000_000, Value = Clamp(client.Settings.MaxUploadKBps, 0, 1_000_000) };
         bandwidthGroup.Controls.Add(maxDownLabel);
         bandwidthGroup.Controls.Add(_maxDownload);
         bandwidthGroup.Controls.Add(maxUpLabel);
         bandwidthGroup.Controls.Add(_maxUpload);
 
-        var portsGroup = new GroupBox { Left = 12, Top = 164, Width = 700, Height = 66, Text = "Network ports" };
-        var listenLabel = new Label { Left = 12, Top = 30, Width = 110, Text = "Listen port:" };
-        _listenPort = new NumericUpDown { Left = 130, Top = 28, Width = 90, Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.ListenPort) };
-        var dhtLabel = new Label { Left = 240, Top = 30, Width = 90, Text = "DHT port:" };
-        _dhtPort = new NumericUpDown { Left = 335, Top = 28, Width = 90, Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.DhtPort) };
-        var crawlerLabel = new Label { Left = 445, Top = 30, Width = 100, Text = "Crawler port:" };
-        _crawlerPort = new NumericUpDown { Left = 550, Top = 28, Width = 90, Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.CrawlerPort) };
+        var portsGroup = new GroupBox { Text = "Network ports" };
+        var listenLabel = new Label { Text = "Listen port:" };
+        _listenPort = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.ListenPort) };
+        var dhtLabel = new Label { Text = "DHT port:" };
+        _dhtPort = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.DhtPort) };
+        var crawlerLabel = new Label { Text = "Crawler port:" };
+        _crawlerPort = new NumericUpDown { Minimum = 1024, Maximum = 65535, Value = ClampPort(client.Settings.CrawlerPort) };
         portsGroup.Controls.Add(listenLabel);
         portsGroup.Controls.Add(_listenPort);
         portsGroup.Controls.Add(dhtLabel);
@@ -59,34 +57,22 @@ public sealed class SettingsTab : UserControl
         portsGroup.Controls.Add(crawlerLabel);
         portsGroup.Controls.Add(_crawlerPort);
 
-        var trackersGroup = new GroupBox { Left = 12, Top = 238, Width = 700, Height = 231, Text = "Trackers" };
+        var trackersGroup = new GroupBox { Text = "Trackers" };
         var trackersHelp = new Label
         {
-            Left = 12, Top = 22, Width = 676, Height = 18,
             Text = "One announce URL per line (udp://, http:// or https://). Lines starting with # are ignored. Empty = DHT only.",
         };
         string trackerText;
         lock (client.Settings.SyncRoot) trackerText = TrackerList.ToText(client.Settings.Trackers);
         _trackers = new TextBox
         {
-            Left = 12, Top = 44, Width = 676, Height = 108,
             Multiline = true,
             Font = new Font("Consolas", 9f, bold: false, italic: false),
             Text = trackerText,
         };
-        _trackersForLookups = new CheckBox
-        {
-            Left = 12, Top = 164, Width = 520, Height = 24,
-            Text = "Also ask a few trackers for peers when looking up search results",
-            Checked = client.Settings.UseTrackersForLookups,
-        };
-        _seederCounts = new CheckBox
-        {
-            Left = 12, Top = 192, Width = 520, Height = 24,
-            Text = "Show seeder counts (asks trackers about the torrents in your index)",
-            Checked = client.Settings.ScrapeSeederCounts,
-        };
-        var resetTrackers = new Button { Left = 560, Top = 162, Width = 128, Height = 26, Text = "Reset to defaults" };
+        _trackersForLookups = new CheckBox { Height = 24, Checked = client.Settings.UseTrackersForLookups };
+        _seederCounts = new CheckBox { Height = 24, Checked = client.Settings.ScrapeSeederCounts };
+        var resetTrackers = new Button { Text = "Reset to defaults" };
         resetTrackers.Click += (_, _) => _trackers.Text = TrackerList.ToText(TrackerList.Defaults);
         trackersGroup.Controls.Add(trackersHelp);
         trackersGroup.Controls.Add(_trackers);
@@ -94,13 +80,9 @@ public sealed class SettingsTab : UserControl
         trackersGroup.Controls.Add(_seederCounts);
         trackersGroup.Controls.Add(resetTrackers);
 
-        var hint = new Label
-        {
-            Left = 12, Top = 477, Width = 700, Height = 20,
-            Text = "Ports and bandwidth apply on the next start. Tracker edits apply to anything added afterwards.",
-        };
+        var hint = new Label { Text = "Ports and bandwidth apply on the next start. Tracker edits apply to anything added afterwards." };
 
-        var save = new Button { Left = 12, Top = 503, Width = 120, Height = 30, Text = "Save Settings" };
+        var save = new Button { Text = "Save Settings" };
         save.Click += async (_, _) => await SaveAsync();
 
         Controls.Add(downloadsGroup);
@@ -109,6 +91,89 @@ public sealed class SettingsTab : UserControl
         Controls.Add(trackersGroup);
         Controls.Add(hint);
         Controls.Add(save);
+
+        static void At(Control control, int left, int top, int width, int height = 0)
+        {
+            control.Left = left;
+            control.Top = top;
+            control.Width = width;
+            if (height > 0) control.Height = height;
+        }
+
+        void Arrange()
+        {
+            AutoScrollPosition = new System.Drawing.Point(0, 0); // the positions below are from the top
+            var width = Width;
+            var compact = Responsive.SizeFor(width) == LayoutSize.Compact;
+            var group = Math.Min(700, width - 24 - (compact ? Responsive.ScrollBarWidth : 0));
+            var inner = group - 24;
+
+            _trackersForLookups.Text = compact ? "Ask trackers for peers in lookups" : "Also ask a few trackers for peers when looking up search results";
+            _seederCounts.Text = compact ? "Show seeder counts (asks trackers)" : "Show seeder counts (asks trackers about the torrents in your index)";
+
+            if (!compact)
+            {
+                At(downloadsGroup, 12, 12, group, 70);
+                At(_downloadsPath, 12, 28, group - 200);
+                At(browse, group - 180, 26, 100, 26);
+
+                At(bandwidthGroup, 12, 90, group, 66);
+                At(maxDownLabel, 12, 30, 160);
+                At(_maxDownload, 180, 28, 100);
+                At(maxUpLabel, 300, 30, 150);
+                At(_maxUpload, 460, 28, 100);
+
+                At(portsGroup, 12, 164, group, 66);
+                At(listenLabel, 12, 30, 80);
+                At(_listenPort, 96, 28, 90);
+                At(dhtLabel, 206, 30, 70);
+                At(_dhtPort, 280, 28, 90);
+                At(crawlerLabel, 390, 30, 90);
+                At(_crawlerPort, 484, 28, 90);
+
+                At(trackersGroup, 12, 238, group, 231);
+                At(trackersHelp, 12, 22, inner, 18);
+                At(_trackers, 12, 44, inner, 108);
+                At(_trackersForLookups, 12, 164, inner - 150, 24);
+                At(_seederCounts, 12, 192, inner, 24);
+                At(resetTrackers, group - 140, 162, 128, 26);
+
+                At(hint, 12, 477, group, 20);
+                At(save, 12, 503, 120, 30);
+                return;
+            }
+
+            // A phone: everything in one column, taller rows, the page scrolls.
+            At(downloadsGroup, 12, 8, group, 108);
+            At(_downloadsPath, 12, 28, inner);
+            At(browse, 12, 62, 120, 36);
+
+            At(bandwidthGroup, 12, 124, group, 104);
+            At(maxDownLabel, 12, 32, 170);
+            At(_maxDownload, 190, 28, 100);
+            At(maxUpLabel, 12, 70, 170);
+            At(_maxUpload, 190, 66, 100);
+
+            At(portsGroup, 12, 236, group, 142);
+            At(listenLabel, 12, 32, 170);
+            At(_listenPort, 190, 28, 100);
+            At(dhtLabel, 12, 70, 170);
+            At(_dhtPort, 190, 66, 100);
+            At(crawlerLabel, 12, 108, 170);
+            At(_crawlerPort, 190, 104, 100);
+
+            At(trackersGroup, 12, 386, group, 316);
+            At(trackersHelp, 12, 22, inner, 56);
+            At(_trackers, 12, 84, inner, 120);
+            At(_trackersForLookups, 12, 212, inner, 28);
+            At(_seederCounts, 12, 242, inner, 28);
+            At(resetTrackers, 12, 274, 160, 34);
+
+            At(hint, 12, 710, group, 52);
+            At(save, 12, 766, group, 40);
+        }
+
+        this.OnWidthChange(Arrange);
     }
 
     // A hand-edited settings.json can hold values outside what the controls accept, and assigning
@@ -117,20 +182,20 @@ public sealed class SettingsTab : UserControl
 
     private static int ClampPort(int port) => Math.Clamp(port, 1024, 65535);
 
-    private void ChangeDownloadsFolder()
+    private async void ChangeDownloadsFolder()
     {
         if (_client.IsRemote)
         {
             // The folder picker shows this machine's disks; the service saves to its own.
             using var prompt = new PromptDialog(
-                "Downloads folder", "Full path of the folder to save downloads in, on the machine running the service:", _downloadsPath.Text);
-            var answer = FindForm() is Form parent ? prompt.ShowDialog(parent) : prompt.ShowDialog();
-            if (answer == DialogResult.OK && !string.IsNullOrWhiteSpace(prompt.Value)) _downloadsPath.Text = prompt.Value.Trim();
+                "Downloads folder", "Full path of the folder to save downloads in, on the machine running the service:", _downloadsPath.Text,
+                Ask.Fitting(this, 460, 160));
+            if (await Ask.DialogAsync(this, prompt) == DialogResult.OK && !string.IsNullOrWhiteSpace(prompt.Value)) _downloadsPath.Text = prompt.Value.Trim();
             return;
         }
 
         using var dialog = new FolderBrowserDialog { Description = "Choose where downloaded files are saved", SelectedPath = _client.Settings.DownloadsDirectory };
-        var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        var result = FindForm() is Form owner ? await dialog.ShowDialogAsync(owner) : await dialog.ShowDialogAsync();
         if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
             _downloadsPath.Text = dialog.SelectedPath;
     }
@@ -143,7 +208,7 @@ public sealed class SettingsTab : UserControl
         {
             var shown = string.Join(Environment.NewLine, trackers.Rejected.Take(5).Select(r => $"  {r.Line}  ({r.Reason})"));
             var more = trackers.Rejected.Count > 5 ? $"{Environment.NewLine}  ...and {trackers.Rejected.Count - 5} more" : "";
-            MessageBox.Show($"These tracker lines can't be used, so nothing was saved:{Environment.NewLine}{shown}{more}", "P2PShare");
+            await Ask.MessageAsync(this, $"These tracker lines can't be used, so nothing was saved:{Environment.NewLine}{shown}{more}", "P2PShare");
             return;
         }
 
@@ -163,11 +228,11 @@ public sealed class SettingsTab : UserControl
         try
         {
             await _client.SaveSettingsAsync();
-            MessageBox.Show("Settings saved.", "P2PShare");
+            await Ask.MessageAsync(this, "Settings saved.", "P2PShare");
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't save the settings:\n{ex.Message}", "P2PShare");
+            await Ask.MessageAsync(this, $"Couldn't save the settings:\n{ex.Message}", "P2PShare");
         }
     }
 }

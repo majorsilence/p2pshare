@@ -55,6 +55,7 @@ public class HeadlessWindowTests : IDisposable
 
         public Task<TransferSnapshot> AddDownloadAsync(string input) => throw new NotSupportedException();
         public Task<TransferSnapshot> AddTorrentFileAsync(string path) => throw new NotSupportedException();
+        public Task<TransferSnapshot> AddTorrentAsync(byte[] torrent) => throw new NotSupportedException();
         public Task<bool> ShareAsync(string path) => Task.FromResult(true);
         public Task PauseAsync(string infoHashHex) => Task.CompletedTask;
         public Task ResumeAsync(string infoHashHex) => Task.CompletedTask;

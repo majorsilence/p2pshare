@@ -56,8 +56,31 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
 
-  linux:
+  # The browser version of the window, which every service package carries in its "web" folder. It is
+  # the same for every platform, so it is built once (it needs the wasm-tools workload).
+  web:
     needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Install the WebAssembly tools
+        run: dotnet workload install wasm-tools
+      - name: Build the web interface
+        run: packaging/build-web.sh artifacts/web "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: artifacts/web
+          if-no-files-found: error
+
+  linux:
+    needs: [version, web]
     strategy:
       fail-fast: false
       matrix:
@@ -82,8 +105,12 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: artifacts/web
       - name: Publish and zip
-        run: packaging/publish.sh "$RID" "$VERSION"
+        run: P2PSHARE_WEB=artifacts/web packaging/publish.sh "$RID" "$VERSION"
       - name: Install nfpm
         run: sudo packaging/linux/install-nfpm.sh
       - name: Build .deb and .rpm packages
@@ -123,7 +150,7 @@ jobs:
           if-no-files-found: ignore
 
   macos:
-    needs: version
+    needs: [version, web]
     # Apple silicon.
     runs-on: macos-latest
     timeout-minutes: 40
@@ -134,8 +161,12 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: artifacts/web
       - name: Publish and zip
-        run: packaging/publish.sh osx-arm64 "$VERSION"
+        run: P2PSHARE_WEB=artifacts/web packaging/publish.sh osx-arm64 "$VERSION"
       - name: Build P2PShare.app and the .dmg
         run: packaging/macos/build-dmg.sh "$VERSION"
       - name: Smoke test
@@ -154,7 +185,7 @@ jobs:
           if-no-files-found: ignore
 
   windows:
-    needs: version
+    needs: [version, web]
     strategy:
       fail-fast: false
       matrix:
@@ -171,9 +202,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: artifacts/web
       - name: Publish and zip
         shell: bash
-        run: packaging/publish.sh "$RID" "$VERSION"
+        run: P2PSHARE_WEB=artifacts/web packaging/publish.sh "$RID" "$VERSION"
       - name: Install Inno Setup
         shell: pwsh
         run: |
@@ -251,7 +286,7 @@ jobs:
           | \`p2pshare-$VERSION-win-x64-setup.exe\`, \`-win-arm64-setup.exe\` | Windows installer: the window, a Start-menu shortcut, and optionally the engine as a Windows service. Not code-signed. |
           | \`p2pshare-$VERSION-osx-arm64.dmg\` | macOS (Apple silicon): drag P2PShare to Applications. Not notarized; see READ-ME-FIRST.txt in the image. |
           | \`p2pshare_*.deb\`, \`p2pshare-[0-9]*.rpm\` | Linux window: \`/opt/p2pshare/desktop\`, the \`p2pshare\` command, a menu entry. |
-          | \`p2pshare-service_*.deb\`, \`p2pshare-service-*.rpm\` | Linux headless engine: a systemd service (\`p2pshare\`) running as its own user, enabled on install. |
+          | \`p2pshare-service_*.deb\`, \`p2pshare-service-*.rpm\` | Linux headless engine: a systemd service (\`p2pshare\`) running as its own user, enabled on install, with the web interface (\`sudo p2pshare-service --add-user NAME\`). |
           | \`p2pshare-$VERSION-<runtime>.zip\` | The window and the service, unpacked, for any platform. |
 
           Everything is self-contained: no .NET runtime to install. Checksums are in \`SHA256SUMS.txt\`.

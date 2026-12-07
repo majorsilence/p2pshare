@@ -4,49 +4,54 @@ using MonoTorrent.Client;
 using P2PShare.Core;
 using P2PShare.Core.Api;
 using P2PShare.Core.Engine;
-using P2PShare.Core.Search;
 using P2PShare.Desktop.Dialogs;
 using Timer = Majorsilence.Forms.Timer;
 
 namespace P2PShare.Desktop.Tabs;
 
-public sealed class DownloadsTab : UserControl
+public sealed partial class DownloadsTab : UserControl
 {
+    private const int MaxTorrentFileBytes = 5 * 1024 * 1024; // what a service accepts
+
+    private readonly Panel _topPanel;
+    private readonly ToolItem[] _tools;
     private readonly IShareClient _client;
     private readonly ListView _list;
     private readonly Label _statusLabel;
     private readonly Timer _refreshTimer;
     private readonly Notice _notice = new();
 
-    public DownloadsTab(P2PShareService service) : this(new LocalClient(service)) { }
-
     public DownloadsTab(IShareClient client)
     {
         _client = client;
         BackColor = Theme.PanelBackground;
 
-        var topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
-        var addMagnet = new Button { Left = 10, Top = 8, Width = 130, Height = 28, Text = "Add Magnet..." };
+        _topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
+        var addMagnet = new Button { Text = "Add Magnet..." };
         addMagnet.Click += (_, _) => AddMagnet();
-        var addTorrent = new Button { Left = 148, Top = 8, Width = 140, Height = 28, Text = "Add .torrent..." };
+        var addTorrent = new Button { Text = "Add .torrent..." };
         addTorrent.Click += (_, _) => AddTorrentFile();
-        var pause = new Button { Left = 298, Top = 8, Width = 70, Height = 28, Text = "Pause" };
+        var pause = new Button { Text = "Pause" };
         pause.Click += (_, _) => WithSelected(s => _client.PauseAsync(s.InfoHashHex));
-        var resume = new Button { Left = 372, Top = 8, Width = 74, Height = 28, Text = "Resume" };
+        var resume = new Button { Text = "Resume" };
         resume.Click += (_, _) => WithSelected(s => _client.ResumeAsync(s.InfoHashHex));
-        var remove = new Button { Left = 450, Top = 8, Width = 78, Height = 28, Text = "Remove" };
+        var remove = new Button { Text = "Remove" };
         remove.Click += (_, _) => RemoveSelected();
-        var openFolder = new Button { Left = 538, Top = 8, Width = 110, Height = 28, Text = "Open folder" };
+        var openFolder = new Button { Text = "Open folder" };
         openFolder.Click += (_, _) => OpenSelectedFolder();
-        var copyMagnet = new Button { Left = 652, Top = 8, Width = 130, Height = 28, Text = "Copy magnet link" };
+        var copyMagnet = new Button { Text = "Copy magnet link" };
         copyMagnet.Click += (_, _) => CopySelectedMagnet();
-        topPanel.Controls.Add(addMagnet);
-        topPanel.Controls.Add(addTorrent);
-        topPanel.Controls.Add(pause);
-        topPanel.Controls.Add(resume);
-        topPanel.Controls.Add(remove);
-        topPanel.Controls.Add(openFolder);
-        topPanel.Controls.Add(copyMagnet);
+        _tools = new[]
+        {
+            new ToolItem(addMagnet, 130) { Span = 3 },
+            new ToolItem(addTorrent, 140) { Span = 3 },
+            new ToolItem(pause, 70),
+            new ToolItem(resume, 74),
+            new ToolItem(remove, 78),
+            new ToolItem(openFolder, 110) { Span = 3 },
+            new ToolItem(copyMagnet, 130) { Span = 3 },
+        };
+        foreach (var item in _tools) _topPanel.Controls.Add(item.Control);
 
         _statusLabel = new Label { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft };
 
@@ -80,12 +85,26 @@ public sealed class DownloadsTab : UserControl
 
         Controls.Add(_list);
         Controls.Add(_statusLabel);
-        Controls.Add(topPanel);
+        Controls.Add(_topPanel);
+        this.OnWidthChange(Arrange);
 
         _refreshTimer = new Timer { Interval = 1000 };
         _refreshTimer.Tick += (_, _) => RefreshList();
         _refreshTimer.Start();
         RefreshList();
+    }
+
+    private void Arrange()
+    {
+        var size = Responsive.SizeFor(Width);
+        _topPanel.Height = Toolbar.Arrange(_tools, Width, size == LayoutSize.Compact);
+        _statusLabel.Height = size == LayoutSize.Compact ? 36 : 24;
+        ListColumns.Fit(_list, Width, size switch
+        {
+            LayoutSize.Compact => new[] { 0, 62, 84, 0, 0, 0, 0, 0, 0 },
+            LayoutSize.Medium => new[] { 0, 70, 90, 70, 80, 0, 0, 90, 0 },
+            _ => new[] { 0, 70, 90, 70, 80, 80, 50, 90, 60 },
+        });
     }
 
     /// <summary>
@@ -107,18 +126,46 @@ public sealed class DownloadsTab : UserControl
         try { suggested = MagnetFrom(Clipboard.GetText()); }
         catch (Exception) { /* an unreadable clipboard just means an empty box */ }
 
-        using var dialog = new PromptDialog("Add Magnet Link", "Paste a magnet: link (or a 40-character info-hash) to start downloading:", suggested);
-        var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-        if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.Value))
+        using var dialog = new PromptDialog(
+            "Add Magnet Link", "Paste a magnet: link (or a 40-character info-hash) to start downloading:", suggested,
+            Ask.Fitting(this, 460, 160));
+        if (await Ask.DialogAsync(this, dialog) == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.Value))
             await AddAsync(() => _client.AddDownloadAsync(dialog.Value), "Add Magnet");
     }
 
+    // Reads the picked file itself: a browser hands over its contents, never a path.
     private async void AddTorrentFile()
     {
         using var dialog = new OpenFileDialog { Filter = "Torrent files (*.torrent)|*.torrent|All files (*.*)|*.*" };
-        var result = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-        if (result == DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.FileName))
-            await AddAsync(() => _client.AddTorrentFileAsync(dialog.FileName), "Add Torrent");
+        var chosen = FindForm() is Form owner ? await dialog.ShowDialogAsync(owner) : await dialog.ShowDialogAsync();
+        if (chosen != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName)) return;
+
+        byte[] contents;
+        try
+        {
+            await using var file = await dialog.OpenFileAsync();
+            contents = await ReadTorrentAsync(file);
+        }
+        catch (Exception ex)
+        {
+            await Ask.MessageAsync(this, $"Couldn't read that file:\n{ex.Message}", "Add Torrent");
+            return;
+        }
+
+        await AddAsync(() => _client.AddTorrentAsync(contents), "Add Torrent");
+    }
+
+    internal static async Task<byte[]> ReadTorrentAsync(Stream file)
+    {
+        using var copy = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        int read;
+        while ((read = await file.ReadAsync(buffer)) > 0)
+        {
+            if (copy.Length + read > MaxTorrentFileBytes) throw new IOException("That file is too large to be a .torrent file.");
+            copy.Write(buffer, 0, read);
+        }
+        return copy.ToArray();
     }
 
     // Adding is asynchronous, so errors (a bad magnet, a corrupt .torrent) only surface when it is
@@ -128,12 +175,12 @@ public sealed class DownloadsTab : UserControl
         try
         {
             var added = await add();
-            _notice.Show($"Added: {SearchIndex.SanitizeName(added.Name, added.InfoHashHex)}");
+            _notice.Show($"Added: {TorrentText.SanitizeName(added.Name, added.InfoHashHex)}");
             RefreshList();
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't add that download:\n{ex.Message}", caption);
+            await Ask.MessageAsync(this, $"Couldn't add that download:\n{ex.Message}", caption);
         }
     }
 
@@ -159,17 +206,17 @@ public sealed class DownloadsTab : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "P2PShare");
+            await Ask.MessageAsync(this, ex.Message, "P2PShare");
         }
     }
 
-    private void RemoveSelected()
+    private async void RemoveSelected()
     {
         if (SelectedTransfer() is not { } snapshot) return;
 
-        var name = SearchIndex.SanitizeName(snapshot.Name, snapshot.InfoHashHex);
-        var answer = MessageBox.Show(
-            $"Remove \"{name}\" from the list?\n\nFiles already on disk are kept.",
+        var name = TorrentText.SanitizeName(snapshot.Name, snapshot.InfoHashHex);
+        var answer = await Ask.MessageAsync(
+            this, $"Remove \"{name}\" from the list?\n\nFiles already on disk are kept.",
             "Remove transfer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         // Act on what the question named, whatever the list has selected by now.
         if (answer == DialogResult.Yes)
@@ -182,7 +229,7 @@ public sealed class DownloadsTab : UserControl
 
         // A folder on a service's machine can't be opened from here; say where it is instead.
         if (_client.IsRemote) _notice.Show($"On the machine running the service: {Shell.FolderOf(snapshot)}");
-        else Shell.OpenTransferFolder(snapshot);
+        else _ = Shell.OpenTransferFolderAsync(this, snapshot);
         RefreshStatus(_client.Transfers);
     }
 
@@ -191,12 +238,12 @@ public sealed class DownloadsTab : UserControl
         if (SelectedTransfer() is not { } snapshot) return;
         try
         {
-            if (await _client.GetMagnetLinkAsync(snapshot.InfoHashHex) is { } magnet && Shell.Copy(magnet, "Magnet link"))
+            if (await _client.GetMagnetLinkAsync(snapshot.InfoHashHex) is { } magnet && await Shell.CopyAsync(this, magnet, "Magnet link"))
                 _notice.Show("Magnet link copied.");
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't get the magnet link:\n{ex.Message}", "P2PShare");
+            await Ask.MessageAsync(this, $"Couldn't get the magnet link:\n{ex.Message}", "P2PShare");
         }
         RefreshStatus(_client.Transfers);
     }
@@ -210,10 +257,10 @@ public sealed class DownloadsTab : UserControl
             row.SubItems.Add($"{s.ProgressPercent:0.0}%");
             row.SubItems.Add(Format.State(s.State));
             row.SubItems.Add(Format.TimeLeft(s));
-            row.SubItems.Add($"{P2PShareService.FormatSize(s.DownloadRateBps)}/s");
-            row.SubItems.Add($"{P2PShareService.FormatSize(s.UploadRateBps)}/s");
+            row.SubItems.Add($"{TorrentText.FormatSize(s.DownloadRateBps)}/s");
+            row.SubItems.Add($"{TorrentText.FormatSize(s.UploadRateBps)}/s");
             row.SubItems.Add(s.AvailablePeers.ToString());
-            row.SubItems.Add(P2PShareService.FormatSize(s.TotalSize));
+            row.SubItems.Add(TorrentText.FormatSize(s.TotalSize));
             row.SubItems.Add(s.IsSeedOnly ? "Seed" : "Leech");
             return row;
         });

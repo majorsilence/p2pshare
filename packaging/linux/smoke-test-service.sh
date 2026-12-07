@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs the p2pshare-service package on a machine running systemd and checks that the service is
-# enabled, running as its own user and answering its API; that an upgrade restarts it; and that
-# removing the package stops and disables it but keeps its data. Run as root:
+# enabled, running as its own user and answering its API; that the web interface needs a login and
+# serves its files once there is one; that an upgrade restarts it; and that removing the package
+# stops and disables it but keeps its data. Run as root:
 #
 #   packaging/linux/smoke-test-service.sh <p2pshare-service .deb or .rpm>
 #
@@ -50,6 +51,28 @@ echo
 [ -n "$answered" ] || { journalctl -u p2pshare --no-pager | tail -50; exit 1; }
 code=$(nsenter -t "$pid" -n curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:6980/api/overview)
 [ "$code" = 401 ] || { echo "expected 401 without the token, got $code" >&2; exit 1; }
+
+echo "== web interface"
+web() { nsenter -t "$pid" -n curl -s "$@"; }
+base=http://127.0.0.1:6980
+test -f /opt/p2pshare/service/web/index.html
+[ "$(web -o /dev/null -w '%{http_code}' "$base/login")" = 200 ]
+# Before logging in, the interface isn't there.
+[ "$(web -o /dev/null -w '%{http_code}' "$base/main.js")" = 404 ]
+[ "$(web -o /dev/null -w '%{http_code}' -H 'Accept: text/html' "$base/")" = 302 ]
+# A login made through the installed command belongs to the service's user.
+password="smoke-$(date +%s)-$RANDOM$RANDOM"
+printf '%s
+' "$password" | p2pshare-service --add-user smoke
+test "$(stat -c '%U %a' /var/lib/p2pshare/.p2pshare/users.json)" = "p2pshare 600"
+cookies=$(mktemp)
+code=$(web -o /dev/null -w '%{http_code}' -c "$cookies" -H 'Content-Type: application/json'   --data-binary "{\"username\":\"smoke\",\"password\":\"$password\"}" "$base/auth/login")
+[ "$code" = 200 ] || { echo "expected to sign in, got $code" >&2; exit 1; }
+web -b "$cookies" "$base/" | grep -q 'main.js'
+[ "$(web -o /dev/null -w '%{http_code}' -b "$cookies" "$base/_framework/dotnet.js")" = 200 ]
+[ "$(web -o /dev/null -w '%{http_code}' -b "$cookies" "$base/api/overview")" = 200 ]
+rm -f "$cookies"
+p2pshare-service --remove-user smoke
 
 echo "== upgrade (reinstalling the same package)"
 install_pkg --reinstall

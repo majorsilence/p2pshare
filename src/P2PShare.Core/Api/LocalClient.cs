@@ -56,6 +56,8 @@ public sealed class LocalClient : IShareClient
 
     public Task<TransferSnapshot> AddTorrentFileAsync(string path) => _service.AddDownloadAsync(path);
 
+    public Task<TransferSnapshot> AddTorrentAsync(byte[] torrent) => _service.AddTorrentAsync(torrent);
+
     public Task<bool> ShareAsync(string path) => _service.AddSharedPathAsync(path);
 
     public Task PauseAsync(string infoHashHex) => _service.Engine.PauseAsync(infoHashHex);

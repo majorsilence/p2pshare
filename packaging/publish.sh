@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Publishes the window (P2PShare.Desktop) and the headless service (P2PShare.Service) for one
-# runtime, self-contained, and zips them.
+# runtime, self-contained, and zips them. The service gets the browser version of the window in its
+# "web" folder: a prebuilt one if P2PSHARE_WEB names it (packaging/build-web.sh makes it, once for
+# every runtime), else it is built here, which needs the wasm-tools workload.
 #
 #   packaging/publish.sh <rid> <version> [publish-dir] [dist-dir]
 #
@@ -56,6 +58,17 @@ publish() {
 
 publish src/P2PShare.Desktop/P2PShare.Desktop.csproj "$out/desktop"
 publish src/P2PShare.Service/P2PShare.Service.csproj "$out/service"
+
+if [ -n "${P2PSHARE_WEB:-}" ]; then
+  if [ ! -f "$P2PSHARE_WEB/index.html" ]; then
+    echo "P2PSHARE_WEB has no index.html: $P2PSHARE_WEB" >&2
+    exit 1
+  fi
+  mkdir -p "$out/service/web"
+  cp -R "$P2PSHARE_WEB/." "$out/service/web/"
+else
+  packaging/build-web.sh "$out/service/web" "$version"
+fi
 
 if [[ "$rid" != win-* ]]; then
   chmod 0755 "$out/desktop/P2PShare.Desktop" "$out/service/P2PShare.Service"

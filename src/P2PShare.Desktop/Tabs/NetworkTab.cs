@@ -3,11 +3,12 @@ using Majorsilence.Forms.Drawing;
 using P2PShare.Core;
 using P2PShare.Core.Api;
 using P2PShare.Core.Settings;
+using P2PShare.Desktop.Dialogs;
 using Timer = Majorsilence.Forms.Timer;
 
 namespace P2PShare.Desktop.Tabs;
 
-public sealed class NetworkTab : UserControl
+public sealed partial class NetworkTab : UserControl
 {
     // The log is a plain text box; without a cap a long-running crawler would grow it forever.
     private const int MaxLogLines = 500;
@@ -29,53 +30,49 @@ public sealed class NetworkTab : UserControl
     private readonly TextBox _log;
     private readonly Queue<string> _logLines = new();
     private readonly Timer _refreshTimer;
+    private readonly Action<int> _arrange;
     private readonly DateTime _openedUtc = DateTime.UtcNow; // the tab is built at start-up
-
-    public NetworkTab(P2PShareService service) : this(new LocalClient(service)) { }
 
     public NetworkTab(IShareClient client)
     {
         _client = client;
         BackColor = Theme.PanelBackground;
 
-        var statsPanel = new Panel { Dock = DockStyle.Top, Height = 258 };
+        var statsPanel = new Panel { Dock = DockStyle.Top, Height = 258, AutoScroll = true };
 
         var explanation = new Label
         {
-            Left = 10,
-            Top = 8,
-            Width = 960,
-            Height = 36,
             Text = "This app has no central server. The crawler below is its own small DHT node, watching the " +
                    "public mainline BitTorrent network and learning what torrents are circulating right now.",
         };
 
-        _crawlerNodesLabel = MakeStatLabel("Crawler DHT nodes known: 0", 10, 48);
-        _queriesLabel = MakeStatLabel("DHT queries observed: 0", 10, 72);
-        _uniqueHashesLabel = MakeStatLabel("Unique info-hashes observed: 0", 10, 96);
-        _lookupsLabel = MakeStatLabel("Metadata lookups: 0 tried, 0 resolved, 0 waiting", 10, 120);
-        _samplingLabel = MakeStatLabel("Sampling nodes for info-hashes: 0 asked, 0 answered, 0 received", 10, 144);
-        _engineDhtLabel = MakeStatLabel("Download engine DHT: starting...", 10, 168);
+        _crawlerNodesLabel = new Label { Text = "Crawler DHT nodes known: 0" };
+        _queriesLabel = new Label { Text = "DHT queries observed: 0" };
+        _uniqueHashesLabel = new Label { Text = "Unique info-hashes observed: 0" };
+        _lookupsLabel = new Label { Text = "Metadata lookups: 0 tried, 0 resolved, 0 waiting" };
+        _samplingLabel = new Label { Text = "Sampling nodes for info-hashes: 0 asked, 0 answered, 0 received" };
+        _engineDhtLabel = new Label { Text = "Download engine DHT: starting..." };
 
-        _indexLabel = new Label { Left = 10, Top = 196, Width = 960, Text = "Search index: ..." };
+        _indexLabel = new Label { Text = "Search index: ..." };
 
         // The limits are saved when "Prune now" is pressed; the periodic pruning uses what was saved.
-        var keepLabel = new Label { Left = 10, Top = 226, Width = 90, Text = "Keep at most" };
+        var keepLabel = new Label { Text = "Keep at most" };
         _maxTorrents = new NumericUpDown
         {
-            Left = 104, Top = 222, Width = 100, Maximum = 100_000_000,
+            Maximum = 100_000_000,
             Value = Math.Clamp(client.Settings.IndexMaxTorrents, 0, 100_000_000),
         };
-        var torrentsLabel = new Label { Left = 212, Top = 226, Width = 330, Text = "torrents (0 = no limit), and drop ones not seen for" };
+        var torrentsLabel = new Label { Text = "torrents (0 = no limit)," };
+        var ageLabel = new Label { Text = "and drop ones not seen for" };
         _maxAgeDays = new NumericUpDown
         {
-            Left = 548, Top = 222, Width = 70, Maximum = AppSettings.MaxIndexMaxAgeDays,
+            Maximum = AppSettings.MaxIndexMaxAgeDays,
             Value = Math.Clamp(client.Settings.IndexMaxAgeDays, 0, AppSettings.MaxIndexMaxAgeDays),
         };
-        var daysLabel = new Label { Left = 624, Top = 226, Width = 110, Text = "days (0 = never)" };
-        var pruneNow = new Button { Left = 740, Top = 220, Width = 90, Height = 26, Text = "Prune now" };
+        var daysLabel = new Label { Text = "days (0 = never)" };
+        var pruneNow = new Button { Text = "Prune now" };
         pruneNow.Click += async (_, _) => await PruneNowAsync();
-        var shrink = new Button { Left = 836, Top = 220, Width = 100, Height = 26, Text = "Shrink file" };
+        var shrink = new Button { Text = "Shrink file" };
         shrink.Click += async (_, _) => await ShrinkFileAsync();
 
         statsPanel.Controls.Add(explanation);
@@ -83,6 +80,7 @@ public sealed class NetworkTab : UserControl
         statsPanel.Controls.Add(keepLabel);
         statsPanel.Controls.Add(_maxTorrents);
         statsPanel.Controls.Add(torrentsLabel);
+        statsPanel.Controls.Add(ageLabel);
         statsPanel.Controls.Add(_maxAgeDays);
         statsPanel.Controls.Add(daysLabel);
         statsPanel.Controls.Add(pruneNow);
@@ -110,6 +108,70 @@ public sealed class NetworkTab : UserControl
         Controls.Add(logLabel);
         Controls.Add(statsPanel);
 
+        var stats = new[] { _crawlerNodesLabel, _queriesLabel, _uniqueHashesLabel, _lookupsLabel, _samplingLabel, _engineDhtLabel };
+        _arrange = width =>
+        {
+            statsPanel.AutoScrollPosition = new System.Drawing.Point(0, 0);
+            static void At(Control control, int left, int top, int width, int height = 0)
+            {
+                control.Left = left;
+                control.Top = top;
+                control.Width = width;
+                if (height > 0) control.Height = height;
+            }
+
+            if (Responsive.SizeFor(width) != LayoutSize.Compact)
+            {
+                At(explanation, 10, 8, Math.Min(960, width - 20), 36);
+                for (var i = 0; i < stats.Length; i++) At(stats[i], 10, 48 + 24 * i, Math.Min(780, width - 20), 20);
+                At(_indexLabel, 10, 196, width - 20, width < 960 ? 36 : 20);
+                var row = _indexLabel.Top + _indexLabel.Height + 10;
+                At(keepLabel, 10, row + 4, 90);
+                At(_maxTorrents, 104, row, 100);
+                At(torrentsLabel, 212, row + 4, 150);
+                // One line where it fits (a laptop), two on a tablet.
+                var wrap = width < 940;
+                if (wrap) row += 34;
+                var x = wrap ? 10 : 366;
+                At(ageLabel, x, row + 4, 178);
+                At(_maxAgeDays, x + 182, row, 70);
+                At(daysLabel, x + 258, row + 4, 112);
+                At(pruneNow, x + 374, row - 2, 90, 28);
+                At(shrink, x + 470, row - 2, 100, 28);
+                statsPanel.Height = row + 36;
+            }
+            else
+            {
+                var inner = width - 20 - Responsive.ScrollBarWidth;
+                At(explanation, 10, 6, inner, 74);
+                var y = 84;
+                foreach (var label in stats)
+                {
+                    // The two long counters wrap; the rest are one line.
+                    var height = label == _lookupsLabel || label == _samplingLabel ? 36 : 20;
+                    At(label, 10, y, inner, height);
+                    y += height + 4;
+                }
+                At(_indexLabel, 10, y, inner, 56);
+                y += 62;
+                At(keepLabel, 10, y + 4, 100);
+                At(_maxTorrents, 116, y, 120);
+                y += 34;
+                At(torrentsLabel, 10, y, inner, 20);
+                y += 28;
+                At(ageLabel, 10, y + 4, 180);
+                At(_maxAgeDays, 194, y, 70);
+                y += 34;
+                At(daysLabel, 10, y, inner, 20);
+                y += 26;
+                At(pruneNow, 10, y, (inner - 8) / 2, 36);
+                At(shrink, 18 + (inner - 8) / 2, y, (inner - 8) / 2, 36);
+                // The figures scroll within their part of the screen; the log keeps the rest.
+                statsPanel.Height = Math.Min(y + 44, Math.Max(200, Height * 3 / 5));
+            }
+        };
+        this.OnWidthChange(() => _arrange(Width));
+
         // Replays what was logged before this tab existed (e.g. startup problems), then follows live.
         _client.SubscribeToActivity(OnActivity);
 
@@ -117,9 +179,6 @@ public sealed class NetworkTab : UserControl
         _refreshTimer.Tick += (_, _) => RefreshStats();
         _refreshTimer.Start();
     }
-
-    private static Label MakeStatLabel(string text, int left, int top) =>
-        new() { Left = left, Top = top, Width = 780, Text = text };
 
     /// <summary>The lookup counters, with the success rate and, once it means something, the hourly pace.</summary>
     internal static string DescribeLookups(long tried, long found, int waiting, TimeSpan running)
@@ -135,7 +194,7 @@ public sealed class NetworkTab : UserControl
         var size = maxTorrents <= 0 ? "no size limit" : $"{Math.Max(maxTorrents, AppSettings.MinIndexMaxTorrents):N0} torrents at most";
         var age = maxAgeDays <= 0 ? "no age limit" : $"{maxAgeDays:N0} day(s) since last seen at most";
         var pruned = last is null ? "nothing pruned yet this session" : $"last prune {last.TimeLocal:HH:mm} removed {last.Removed:N0}";
-        return $"Search index: {torrents:N0} torrents, {P2PShareService.FormatSize(fileBytes)} on disk. Limits: {size}, {age}; {pruned}.";
+        return $"Search index: {torrents:N0} torrents, {TorrentText.FormatSize(fileBytes)} on disk. Limits: {size}, {age}; {pruned}.";
     }
 
     private async Task<int> SaveLimitsAsync()
@@ -177,7 +236,7 @@ public sealed class NetworkTab : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't prune the index:\n{ex.Message}", "P2PShare");
+            await Ask.MessageAsync(this, $"Couldn't prune the index:\n{ex.Message}", "P2PShare");
         }
         finally
         {
@@ -193,12 +252,12 @@ public sealed class NetworkTab : UserControl
         {
             _notice.Show("Shrinking the database file; searching waits until it is done...");
             var (before, after) = await _client.CompactIndexAsync();
-            _notice.Show($"Database file: {P2PShareService.FormatSize(before)} before, {P2PShareService.FormatSize(after)} now.");
+            _notice.Show($"Database file: {TorrentText.FormatSize(before)} before, {TorrentText.FormatSize(after)} now.");
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                $"Couldn't shrink the file:\n{ex.Message}\n\nIt needs free disk space about the size of the database.", "P2PShare");
+            await Ask.MessageAsync(
+                this, $"Couldn't shrink the file:\n{ex.Message}\n\nIt needs free disk space about the size of the database.", "P2PShare");
         }
         finally
         {

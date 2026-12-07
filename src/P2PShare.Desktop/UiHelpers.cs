@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Majorsilence.Forms;
 using MonoTorrent.Client;
 using P2PShare.Core.Engine;
+using P2PShare.Desktop.Dialogs;
 
 namespace P2PShare.Desktop;
 
@@ -66,6 +67,8 @@ internal static class Shell
     /// </summary>
     public static bool OpenFolder(string path)
     {
+        // A browser can't open folders, and the ones it hears about are on the service's machine.
+        if (OperatingSystem.IsBrowser()) return false;
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return false;
 
         // The trailing separator stops Windows resolving "name" to a "name.exe" sitting beside it.
@@ -88,14 +91,14 @@ internal static class Shell
         string.IsNullOrWhiteSpace(snapshot.Folder) ? snapshot.SavePath : snapshot.Folder;
 
     /// <summary>Opens a transfer's own folder, falling back to where it is being saved.</summary>
-    public static void OpenTransferFolder(TransferSnapshot snapshot)
+    public static async Task OpenTransferFolderAsync(Control from, TransferSnapshot snapshot)
     {
         if (!OpenFolder(snapshot.Folder) && !OpenFolder(snapshot.SavePath))
-            MessageBox.Show($"There is no folder to open yet:\n{snapshot.SavePath}", "P2PShare");
+            await Ask.MessageAsync(from, $"There is no folder to open yet:\n{snapshot.SavePath}", "P2PShare");
     }
 
     /// <summary>Puts text on the clipboard; if that fails, shows it so it can be copied by hand.</summary>
-    public static bool Copy(string text, string caption)
+    public static async Task<bool> CopyAsync(Control from, string text, string caption)
     {
         try
         {
@@ -104,7 +107,7 @@ internal static class Shell
         }
         catch (Exception)
         {
-            MessageBox.Show(text, caption);
+            await Ask.MessageAsync(from, text, caption);
             return false;
         }
     }

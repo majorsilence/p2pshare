@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using P2PShare.Core.Engine;
@@ -20,7 +19,7 @@ namespace P2PShare.Core.Search;
 public sealed class SearchIndex : IDisposable
 {
     /// <summary>Torrent names come from strangers; cap what we are willing to store and show.</summary>
-    public const int MaxNameLength = 300;
+    public const int MaxNameLength = TorrentText.MaxNameLength;
 
     /// <summary>Only this many file entries are kept per torrent (the real count is still recorded).</summary>
     public const int MaxStoredFiles = 1000;
@@ -644,39 +643,8 @@ public sealed class SearchIndex : IDisposable
 
     public int TotalIndexed() => Volatile.Read(ref _count);
 
-    /// <summary>
-    /// Strips control characters and bidirectional-override marks (a hostile name could otherwise
-    /// make a result row render as a different, innocent-looking one), collapses runs of
-    /// whitespace and caps the length. Falls back to <paramref name="fallback"/> if nothing is left.
-    /// </summary>
-    public static string SanitizeName(string? name, string fallback)
-    {
-        if (string.IsNullOrEmpty(name)) return fallback;
-
-        var sb = new StringBuilder(Math.Min(name.Length, MaxNameLength));
-        var lastWasSpace = true; // also trims leading whitespace
-        foreach (var ch in name)
-        {
-            if (sb.Length >= MaxNameLength) break;
-            if (IsBidiControl(ch)) continue;
-
-            if (char.IsControl(ch) || char.IsWhiteSpace(ch))
-            {
-                if (!lastWasSpace) sb.Append(' ');
-                lastWasSpace = true;
-                continue;
-            }
-
-            sb.Append(ch);
-            lastWasSpace = false;
-        }
-
-        while (sb.Length > 0 && sb[^1] == ' ') sb.Length--;
-        return sb.Length == 0 ? fallback : sb.ToString();
-    }
-
-    private static bool IsBidiControl(char ch) =>
-        ch is '‎' or '‏' or (>= '‪' and <= '‮') or (>= '⁦' and <= '⁩');
+    /// <summary>See <see cref="TorrentText.SanitizeName"/>, which the window shares.</summary>
+    public static string SanitizeName(string? name, string fallback) => TorrentText.SanitizeName(name, fallback);
 
     public static string BuildMagnet(string infoHashHex, string name) =>
         $"magnet:?xt=urn:btih:{infoHashHex}&dn={Uri.EscapeDataString(name)}";

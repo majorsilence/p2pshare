@@ -9,19 +9,23 @@ public sealed class PromptDialog : Form
 
     public string Value => _input.Text;
 
-    public PromptDialog(string title, string prompt, string initialValue = "")
+    /// <param name="size">The dialog's client size; narrower than 460 on a small screen.</param>
+    public PromptDialog(string title, string prompt, string initialValue = "", System.Drawing.Size? size = null)
     {
         Text = title;
-        ClientSize = new System.Drawing.Size(460, 140);
+        var client = size ?? new System.Drawing.Size(460, 160);
+        ClientSize = client;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
         MaximizeBox = false;
 
-        var label = new Label { Left = 12, Top = 12, Width = 436, Text = prompt };
-        _input = new TextBox { Left = 12, Top = 38, Width = 436, Text = initialValue };
+        // Two lines of room, so the question can wrap on a narrow screen.
+        var inner = client.Width - 24;
+        var label = new Label { Left = 12, Top = 8, Width = inner, Height = 40, Text = prompt };
+        _input = new TextBox { Left = 12, Top = 52, Width = inner, Text = initialValue };
 
-        var ok = new Button { Text = "OK", Left = 272, Top = 74, Width = 85, Height = 28, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Cancel", Left = 363, Top = 74, Width = 85, Height = 28, DialogResult = DialogResult.Cancel };
+        var cancel = new Button { Text = "Cancel", Left = client.Width - 97, Top = 92, Width = 85, Height = 32, DialogResult = DialogResult.Cancel };
+        var ok = new Button { Text = "OK", Left = cancel.Left - 91, Top = 92, Width = 85, Height = 32, DialogResult = DialogResult.OK };
 
         Controls.Add(label);
         Controls.Add(_input);

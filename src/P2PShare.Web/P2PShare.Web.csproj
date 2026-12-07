@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+
+  <!-- The window as a web page: P2PShare.Desktop's UI sources compiled to WebAssembly, talking to the
+       service that serves them. `dotnet build` works with a plain SDK. A bundle that can run needs
+       `dotnet workload install wasm-tools` (the UI toolkit's native libraries are linked in) and is
+       made by packaging/build-web.sh. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-browser</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>P2PShare.Web</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks> <!-- [JSImport] generates unsafe marshalling code -->
+    <!-- The client reads JSON by reflection, so that stays on and its types are kept through trimming. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <TrimmerRootAssembly Include="P2PShare.Client" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Majorsilence.Forms.Avalonia" Version="26.11.20" />
+    <PackageReference Include="Avalonia.Browser" Version="12.1.1" />
+    <ProjectReference Include="..\P2PShare.Client\P2PShare.Client.csproj" />
+  </ItemGroup>
+
+  <!-- The window's own sources. What needs the engine (LocalEngine.cs) or a desktop (Program, Startup,
+       AppIdentity, StartupProblemForm) stays out. -->
+  <ItemGroup>
+    <Compile Include="..\P2PShare.Desktop\MainForm.cs;..\P2PShare.Desktop\Responsive.cs;..\P2PShare.Desktop\Theme.cs" LinkBase="Window" />
+    <Compile Include="..\P2PShare.Desktop\UiHelpers.cs;..\P2PShare.Desktop\ListViewSync.cs" LinkBase="Window" />
+    <Compile Include="..\P2PShare.Desktop\Tabs\*.cs" LinkBase="Window\Tabs" />
+    <Compile Include="..\P2PShare.Desktop\Dialogs\Ask.cs;..\P2PShare.Desktop\Dialogs\FilesDialog.cs;..\P2PShare.Desktop\Dialogs\PromptDialog.cs" LinkBase="Window\Dialogs" />
+  </ItemGroup>
+
+</Project>

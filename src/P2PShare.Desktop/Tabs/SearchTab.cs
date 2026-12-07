@@ -8,7 +8,7 @@ using Timer = Majorsilence.Forms.Timer;
 
 namespace P2PShare.Desktop.Tabs;
 
-public sealed class SearchTab : UserControl
+public sealed partial class SearchTab : UserControl
 {
     private const int ResultLimit = 300;
     private const string AllCategories = "All categories";
@@ -37,6 +37,8 @@ public sealed class SearchTab : UserControl
     private readonly Label _statusLabel;
     private readonly Timer _timer;
     private readonly Notice _notice = new();
+    private readonly Panel _topPanel;
+    private readonly ToolItem[] _tools;
 
     // Searches run off the UI thread, so a large index never freezes the window. The UI timer picks
     // up the finished one; only one runs at a time.
@@ -54,21 +56,16 @@ public sealed class SearchTab : UserControl
     internal ListView Results { get; }
     internal string StatusText => _statusLabel.Text;
 
-    public SearchTab(P2PShareService service) : this(new LocalClient(service)) { }
-
     public SearchTab(IShareClient client)
     {
         _client = client;
         BackColor = Theme.PanelBackground;
         var ui = client.Ui;
 
-        var topPanel = new Panel { Dock = DockStyle.Top, Height = 80 };
+        _topPanel = new Panel { Dock = DockStyle.Top, Height = 80 };
 
         QueryBox = new TextBox
         {
-            Left = 10,
-            Top = 12,
-            Width = 420,
             PlaceholderText = "Search the swarm (e.g. a title, a band name, a distro)...",
         };
         QueryBox.KeyDown += (_, e) =>
@@ -78,35 +75,39 @@ public sealed class SearchTab : UserControl
             else if (e.KeyCode == Keys.F5) SearchNow();
         };
 
-        var clearButton = new Button { Left = 438, Top = 10, Width = 70, Height = 26, Text = "Clear" };
+        var clearButton = new Button { Text = "Clear" };
         clearButton.Click += (_, _) => { QueryBox.Text = ""; SearchNow(); };
 
-        _category = new ComboBox { Left = 520, Top = 11, Width = 150, DropDownStyle = ComboBoxStyle.DropDownList };
+        _category = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         _category.Items.Add(AllCategories);
         foreach (var name in Enum.GetNames<ContentCategory>()) _category.Items.Add(name);
         _category.SelectedIndex = Enum.TryParse<ContentCategory>(ui.SearchCategory, out var saved) && Enum.IsDefined(saved)
             ? 1 + Array.IndexOf(Enum.GetNames<ContentCategory>(), saved.ToString())
             : 0;
 
-        _hideAdult = new CheckBox { Left = 682, Top = 12, Width = 110, Height = 24, Text = "Hide adult", Checked = ui.HideAdult };
+        _hideAdult = new CheckBox { Height = 24, Text = "Hide adult", Checked = ui.HideAdult };
 
-        var download = new Button { Left = 10, Top = 44, Width = 110, Height = 28, Text = "Download" };
+        var download = new Button { Text = "Download" };
         download.Click += (_, _) => DownloadSelected();
-        var showFiles = new Button { Left = 128, Top = 44, Width = 110, Height = 28, Text = "Show files..." };
+        var showFiles = new Button { Text = "Show files..." };
         showFiles.Click += (_, _) => ShowFiles();
-        var copyMagnet = new Button { Left = 246, Top = 44, Width = 140, Height = 28, Text = "Copy magnet link" };
+        var copyMagnet = new Button { Text = "Copy magnet link" };
         copyMagnet.Click += (_, _) => CopySelected(r => r.Magnet, "Magnet link");
-        var refresh = new Button { Left = 394, Top = 44, Width = 90, Height = 28, Text = "Refresh" };
+        var refresh = new Button { Text = "Refresh" };
         refresh.Click += (_, _) => SearchNow();
 
-        topPanel.Controls.Add(QueryBox);
-        topPanel.Controls.Add(clearButton);
-        topPanel.Controls.Add(_category);
-        topPanel.Controls.Add(_hideAdult);
-        topPanel.Controls.Add(download);
-        topPanel.Controls.Add(showFiles);
-        topPanel.Controls.Add(copyMagnet);
-        topPanel.Controls.Add(refresh);
+        _tools = new[]
+        {
+            new ToolItem(QueryBox, 420) { Span = 5 },
+            new ToolItem(clearButton, 70) { Span = 1 },
+            new ToolItem(_category, 150) { Span = 3 },
+            new ToolItem(_hideAdult, 110) { Span = 3 },
+            new ToolItem(download, 110) { NewRow = true },
+            new ToolItem(showFiles, 110),
+            new ToolItem(copyMagnet, 140),
+            new ToolItem(refresh, 90) { HideWhenCompact = true }, // it refreshes by itself
+        };
+        foreach (var item in _tools) _topPanel.Controls.Add(item.Control);
 
         _statusLabel = new Label
         {
@@ -150,7 +151,8 @@ public sealed class SearchTab : UserControl
 
         Controls.Add(Results);
         Controls.Add(_statusLabel);
-        Controls.Add(topPanel);
+        Controls.Add(_topPanel);
+        this.OnWidthChange(Arrange);
 
         // Hooked up only now, so that building the controls above doesn't run a half-made search.
         QueryBox.TextChanged += (_, _) => _typingDue = DateTime.UtcNow + TypingPause;
@@ -162,6 +164,21 @@ public sealed class SearchTab : UserControl
         _timer.Start();
 
         StartSearch();
+    }
+
+    private void Arrange()
+    {
+        var size = Responsive.SizeFor(Width);
+        _topPanel.Height = Toolbar.Arrange(_tools, Width, size == LayoutSize.Compact, top: 10);
+        _statusLabel.Height = size == LayoutSize.Compact ? 36 : 24; // room to wrap
+
+        // Name takes what is left: a phone gets it, the size and the seeders.
+        ListColumns.Fit(Results, Width, size switch
+        {
+            LayoutSize.Compact => new[] { 0, 0, 72, 52, 0, 0, 0, 0 },
+            LayoutSize.Medium => new[] { 0, 80, 85, 60, 70, 0, 0, 0 },
+            _ => new[] { 0, 80, 85, 60, 70, 50, 50, 130 },
+        });
     }
 
     /// <summary>Moves the keyboard to the search box, selecting what is there so typing replaces it.</summary>
@@ -220,7 +237,9 @@ public sealed class SearchTab : UserControl
 
         if (_pending is { IsCompleted: true })
         {
+#pragma warning disable MFB002 // it has completed, so reading the result waits for nothing
             var outcome = _pending.Result;
+#pragma warning restore MFB002
             _pending = null;
             // Something changed while it ran (a filter, the sort): ask again rather than show it.
             if (outcome.Request != CurrentRequest() && _typingDue is null) StartSearch();
@@ -239,19 +258,6 @@ public sealed class SearchTab : UserControl
         }
 
         UpdateStatus();
-    }
-
-    /// <summary>Runs <see cref="Tick"/> until nothing is outstanding. For tests.</summary>
-    internal bool WaitForResults(TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            Tick();
-            if (_pending is null && _typingDue is null) return true;
-            Thread.Sleep(20);
-        }
-        return false;
     }
 
     private void Apply(Outcome outcome)
@@ -279,7 +285,7 @@ public sealed class SearchTab : UserControl
     {
         var row = new ListViewItem(r.Name);
         row.SubItems.Add(r.Category.ToString());
-        row.SubItems.Add(P2PShareService.FormatSize(r.TotalSize));
+        row.SubItems.Add(TorrentText.FormatSize(r.TotalSize));
         // "-" = no tracker has answered yet; 0 = trackers know of nobody.
         row.SubItems.Add(r.Seeders?.ToString() ?? "-");
         row.SubItems.Add(r.Leechers?.ToString() ?? "-");
@@ -377,7 +383,7 @@ public sealed class SearchTab : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't start that download:\n{ex.Message}", "P2PShare");
+            await Ask.MessageAsync(this, $"Couldn't start that download:\n{ex.Message}", "P2PShare");
         }
     }
 
@@ -389,18 +395,17 @@ public sealed class SearchTab : UserControl
         try { files = await _client.GetFilesAsync(result.InfoHashHex); }
         catch (Exception ex)
         {
-            MessageBox.Show($"Couldn't get the file list:\n{ex.Message}", "P2PShare");
+            await Ask.MessageAsync(this, $"Couldn't get the file list:\n{ex.Message}", "P2PShare");
             return;
         }
 
-        using var dialog = new FilesDialog(result, files);
-        var choice = FindForm() is Form owner ? dialog.ShowDialog(owner) : dialog.ShowDialog();
-        if (choice == DialogResult.OK) _ = DownloadAsync(result);
+        using var dialog = new FilesDialog(result, files, Ask.Fitting(this, 680, 420));
+        if (await Ask.DialogAsync(this, dialog) == DialogResult.OK) await DownloadAsync(result);
     }
 
-    private void CopySelected(Func<SearchResult, string> pick, string what)
+    private async void CopySelected(Func<SearchResult, string> pick, string what)
     {
-        if (SelectedResult() is { } result && Shell.Copy(pick(result), what))
+        if (SelectedResult() is { } result && await Shell.CopyAsync(this, pick(result), what))
         {
             _notice.Show($"{what} copied.");
             UpdateStatus();

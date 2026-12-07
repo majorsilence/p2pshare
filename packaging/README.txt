@@ -14,6 +14,9 @@ service/   The headless engine, for a server or to keep running with no window o
            P2PShare.Service; it listens on http://127.0.0.1:6980 and a window connects to it
            with: P2PShare.Desktop --connect http://127.0.0.1:6980 --token-file <file>
            P2PShare.Service --print-token prints the token.
+           It also serves the window as a web page (the files in service/web), behind a login:
+           P2PShare.Service --add-user NAME, then open http://127.0.0.1:6980. Other devices need
+           https (see the README, "From a browser").
            Windows: install-service.ps1 (from an administrator PowerShell) registers it as a
            Windows service, uninstall-service.ps1 removes it.
            Linux: p2pshare.service is a systemd unit that expects these files in

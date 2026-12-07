@@ -15,6 +15,7 @@ if [ "$1" -eq 1 ]; then
         if systemctl start p2pshare.service; then
             echo "P2PShare service started; it listens on http://127.0.0.1:6980."
             echo "Its token, for P2PShare --connect: sudo cat /var/lib/p2pshare/.p2pshare/service-token"
+            echo "To use it from a web browser, make a login: sudo p2pshare-service --add-user NAME"
         else
             echo "p2pshare.service did not start; see: journalctl -u p2pshare" >&2
         fi
