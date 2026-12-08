@@ -287,7 +287,7 @@ public sealed class TorrentEngine : IAsyncDisposable
 
     public async Task ResumeAsync(string infoHashHex) => await WithManager(infoHashHex, m => m.StartAsync());
 
-    public async Task StopAsync(string infoHashHex) => await WithManager(infoHashHex, m => m.StopAsync());
+    public async Task StopAsync(string infoHashHex) => await WithManager(infoHashHex, StopManagerAsync);
 
     public async Task RemoveAsync(string infoHashHex)
     {
@@ -298,9 +298,52 @@ public sealed class TorrentEngine : IAsyncDisposable
 
         // MonoTorrent refuses to unregister a manager that is still running.
         if (manager.State != TorrentState.Stopped)
-            await manager.StopAsync().ConfigureAwait(false);
-        await _engine.RemoveAsync(manager).ConfigureAwait(false);
+            await StopManagerAsync(manager).ConfigureAwait(false);
+
+        // KeepAllData: MonoTorrent would delete its cache files itself, but unguarded and after it has
+        // unregistered the torrent, so a busy file would leave the removal half done.
+        await _engine.RemoveAsync(manager, RemoveMode.KeepAllData).ConfigureAwait(false);
+        await DeleteCacheFileAsync(_engine.Settings.GetFastResumePath(manager.InfoHashes)).ConfigureAwait(false);
+        await DeleteCacheFileAsync(manager.MetadataPath).ConfigureAwait(false); // its copy in the cache
         lock (_seedOnlyInfoHashes) _seedOnlyInfoHashes.Remove(hashHex);
+    }
+
+    /// <summary>
+    /// Stops a torrent. MonoTorrent saves its resume data as the last step of stopping and lets a failure
+    /// to write that file escape, although the torrent has stopped by then. The file can be busy: it is
+    /// saved from several places without a lock, and virus scanners open new files. A lost save only means
+    /// more checking or downloading at the next start.
+    /// </summary>
+    private static async Task StopManagerAsync(TorrentManager manager)
+    {
+        try
+        {
+            await manager.StopAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && manager.State == TorrentState.Stopped)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Deletes a removed torrent's cache file, waiting up to a second for whatever has it open: left
+    /// behind, it would be trusted if the same torrent were added again.
+    /// </summary>
+    private static async Task DeleteCacheFileAsync(string path)
+    {
+        for (var attempt = 1; File.Exists(path); attempt++)
+        {
+            try
+            {
+                File.Delete(path);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 10) return;
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+        }
     }
 
     public void SubscribeToStateChanges(Action callback)

@@ -162,6 +162,59 @@ public class ServiceTests
         Assert.True(File.Exists(file), "unsharing must never delete the user's file");
     }
 
+    /// <summary>
+    /// Another handle on MonoTorrent's resume file, as a virus scanner reading a new file has, or one of
+    /// MonoTorrent's own saves still going. On Windows this stops both the save and the delete; elsewhere
+    /// only an exclusive lock gets in .NET's way, and only of the save.
+    /// </summary>
+    private static async Task<(FileStream Holder, string ResumeFile, string InfoHash)> ShareWithBusyResumeFileAsync(
+        P2PShareService service, TempDir dir)
+    {
+        var file = dir.File("share-me.bin");
+        File.WriteAllBytes(file, Enumerable.Range(0, 200_000).Select(i => (byte)(i * 31)).ToArray());
+        Assert.True(await service.AddSharedPathAsync(file));
+        Assert.True(await Net.WaitUntilAsync(
+            () => service.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Seeding,
+            TimeSpan.FromSeconds(30)));
+
+        var resumeFile = Assert.Single(Directory.GetFiles(dir.Path, "*.fresume", SearchOption.AllDirectories));
+        var share = OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None;
+        var holder = new FileStream(resumeFile, FileMode.Open, FileAccess.Read, share);
+        return (holder, resumeFile, service.Engine.GetSnapshots().Single().InfoHashHex);
+    }
+
+    [Fact]
+    public async Task A_share_can_be_removed_while_its_resume_file_is_busy()
+    {
+        using var dir = new TempDir();
+        await using var service = NewService(OfflineSettings(dir));
+        await service.StartAsync();
+        var (holder, _, infoHash) = await ShareWithBusyResumeFileAsync(service, dir);
+        using (holder)
+        {
+            await service.RemoveTransferAsync(infoHash); // busy from start to finish
+
+            Assert.Empty(service.Engine.GetSnapshots());
+            Assert.Empty(AppSettings.Load(dir.Path).SharedPaths);
+        }
+    }
+
+    [Fact]
+    public async Task A_resume_file_busy_for_a_moment_is_still_deleted_when_its_share_is_removed()
+    {
+        using var dir = new TempDir();
+        await using var service = NewService(OfflineSettings(dir));
+        await service.StartAsync();
+        var (holder, resumeFile, infoHash) = await ShareWithBusyResumeFileAsync(service, dir);
+        var release = Task.Delay(250).ContinueWith(_ => holder.Dispose());
+
+        await service.RemoveTransferAsync(infoHash);
+        await release;
+
+        // Left behind, it would be trusted if the same torrent were added again.
+        Assert.False(File.Exists(resumeFile));
+    }
+
     [Fact]
     public async Task Sharing_a_path_that_does_not_exist_fails_without_being_remembered()
     {

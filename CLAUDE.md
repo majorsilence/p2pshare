@@ -64,9 +64,10 @@ branch run can't be started with `workflow_dispatch` until `release.yml` is on m
 change to it on a branch, add a temporary `push: branches:` trigger and remove it before merging.
 Proven by a green Actions run: every package builds and its smoke test passes on Ubuntu x64 and
 arm64, Fedora (in a container with systemd), macOS (arm64), Windows Server (x64) and Windows 11
-on arm64 (the arm64 installer, built on x64, is run on a `windows-11-arm` runner). Also proven
-locally in Docker: the Linux packages on Debian 13 and Ubuntu 22.04, and the window drawing with
-only its declared dependencies. The icon's source is `assets/p2pshare.svg`; `assets/make-icons.sh`
+on arm64 (the arm64 installer, built on x64, is run on a `windows-11-arm` runner). That includes
+the `web` job and the Linux service packages' web checks (7 December 2026). Also proven locally in
+Docker: the Linux packages on Debian 13 and Ubuntu 22.04, and the window drawing with only its
+declared dependencies. The icon's source is `assets/p2pshare.svg`; `assets/make-icons.sh`
 regenerates the PNG, `.ico` and `.icns` files from it, which are committed because the Windows
 build embeds the `.ico`. Licensing: MIT OR Apache-2.0 OR BSD-3-Clause (`LICENSE`, `LICENSE-*`),
 copyright "The P2PShare contributors"; the packages carry the license files.
@@ -309,6 +310,15 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - Stopping a torrent closes its files; if the disk never answers, stopping never finishes, and only
   the bound in `TorrentEngine.DisposeAsync` gets the app out (`BoundedShutdownTests` stalls an
   `IPieceWriter` from `Factories.WithPieceWriterCreator`; without the bound it hangs past 30 s).
+- **A busy fast-resume file can fail a stop or half-finish a remove** (3.0.2). MonoTorrent writes it
+  with no lock from several places. `StopAsync` saves it after the torrent has already stopped and
+  lets a failed write escape; `RemoveAsync`'s default mode deletes the cache files unguarded, after
+  unregistering the torrent. This made "Stop Sharing" throw once in CI (probably a virus scanner
+  reading the new file; the log can't show it). So stop through `TorrentEngine.StopManagerAsync`,
+  and remove with `KeepAllData` and delete the files with `DeleteCacheFileAsync` (tests in
+  `ServiceTests`). **Not handled:** starting a complete torrent saves it too, unguarded, in a task
+  nobody awaits, so by the code a busy file would leave the torrent in Starting until it is stopped
+  and started again (not reproduced).
 
 ### Browser (WebAssembly)
 
@@ -445,8 +455,6 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   or behind a real proxy. About 8 MB to load (brotli). Sessions don't survive a restart, there are no
   roles or password change in the page, and some characters (the arrows the window used) have no glyph
   in the browser's built-in fonts.
-- The Linux service package's web checks (`smoke-test-service.sh`) and the release's `web` job have not
-  run on GitHub yet.
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
   over loopback, indexed real torrents and finished a real download started through the API (see
   "Tested on a real network"); the tests cover the API and the client end to end. Not
