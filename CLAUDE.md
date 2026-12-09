@@ -432,14 +432,29 @@ reachable from outside):
   Seeding, and the file's SHA-256 matched the sum Debian publishes. The service then stopped
   cleanly on Ctrl+C. The `.torrent` carries a web seed (`url-list`), and nothing recorded how many
   bytes came from peers and how many from the web seed, so this does not show that peer transfers
-  alone work on the public network. An earlier attempt on a 2.8 GB ISO had reached 58% when the app
-  was closed.
+  alone work on the public network (the magnet download below does). An earlier attempt on a 2.8 GB
+  ISO had reached 58% when the app was closed.
+- **A real download from a magnet link alone, from peers only** (9 December 2026). "Big Buck Bunny"
+  (Blender Foundation, CC-BY 3.0; info-hash `dd8255ec...6d1c`, 276,445,467 bytes, 3 files, 1,055
+  pieces of 256 KB, the WebTorrent demo torrent) was added with `POST /api/downloads` to a headless
+  service (`--no-web`) on the default data folder, as `magnet:?xt=urn:btih:<hash>` and nothing else.
+  The BEP 9 metadata fetch took under 20 s; a poll every 10 s saw 60 peers and 9.2% at 20 s, then 106
+  peers and Seeding at 100% at 40 s (14.5 MB/s at the peak, about 7 MB/s on average), still behind a
+  double NAT. A magnet link's metadata is only the info dictionary, so the engine had no web seed to
+  use (the saved metadata holds just `announce-list` and `info`, no `url-list`): every byte came over
+  peer connections. Checked outside MonoTorrent with a script: the info-hash recomputed from the saved
+  metadata matched, all 1,055 piece SHA-1s matched the files on disk, and the mp4 (276,134,947 bytes)
+  has SHA-256 `ae51005850b0ff757fe60c3dd7a12d754d3cd2397d87d939b55235e457f97658`. Not recorded: how
+  many peers sent data, or whether they were found through the DHT or the built-in trackers (the engine
+  adds those to every magnet). The service stopped cleanly on Ctrl+Break (5 s; a script can send it
+  with `CREATE_NEW_PROCESS_GROUP` and `CTRL_BREAK_EVENT`). The transfer was removed through the API
+  (`settings.json` back to its earlier download list) and the files deleted afterwards.
 
 Not yet confirmed — try these when you can:
 
-- A real download with no web seed, and one started from a magnet link alone (the confirmed one came
-  from a `.torrent`, so no BEP 9 metadata fetch was involved). Pause, resume and restart against real
-  peers are only tested on loopback between two offline services (`TransferTests.cs`).
+- Pause, resume and restart of a download against real peers (only tested on loopback between two
+  offline services, `TransferTests.cs`), and a download that is much slower or has few peers than the
+  two above.
 - Whether the crawler's UDP port is reachable from outside when the port mapper maps it on both
   routers: the 6 December run's log shows a mapping created on the upstream device as well as on the
   first router, but reachability was not checked.
