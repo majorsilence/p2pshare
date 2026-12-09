@@ -195,7 +195,7 @@ public sealed class TorrentEngine : IAsyncDisposable
         if (existing is not null) return ToSnapshot(existing);
 
         var manager = await _engine.AddAsync(magnet, saveDirectory ?? DownloadsDirectory).ConfigureAwait(false);
-        await manager.StartAsync().ConfigureAwait(false);
+        await StartManagerAsync(manager).ConfigureAwait(false);
         return ToSnapshot(manager);
     }
 
@@ -211,7 +211,7 @@ public sealed class TorrentEngine : IAsyncDisposable
 
         // A private torrent's own tracker is the only one its swarm wants; leave those alone.
         if (!torrent.IsPrivate) await AddExtraTrackersAsync(manager, torrent, trackers).ConfigureAwait(false);
-        await manager.StartAsync().ConfigureAwait(false);
+        await StartManagerAsync(manager).ConfigureAwait(false);
         return ToSnapshot(manager);
     }
 
@@ -239,7 +239,7 @@ public sealed class TorrentEngine : IAsyncDisposable
         var containingDirectory = Directory.Exists(sourcePath) ? Path.GetDirectoryName(sourcePath.TrimEnd(Path.DirectorySeparatorChar))! : Path.GetDirectoryName(sourcePath)!;
         var manager = await _engine.AddAsync(torrent, containingDirectory).ConfigureAwait(false);
         lock (_seedOnlyInfoHashes) _seedOnlyInfoHashes.Add(manager.InfoHashes.V1OrV2.ToHex());
-        await manager.StartAsync().ConfigureAwait(false);
+        await StartManagerAsync(manager).ConfigureAwait(false);
         return ToSnapshot(manager);
     }
 
@@ -285,7 +285,7 @@ public sealed class TorrentEngine : IAsyncDisposable
 
     public async Task PauseAsync(string infoHashHex) => await WithManager(infoHashHex, m => m.PauseAsync());
 
-    public async Task ResumeAsync(string infoHashHex) => await WithManager(infoHashHex, m => m.StartAsync());
+    public async Task ResumeAsync(string infoHashHex) => await WithManager(infoHashHex, StartManagerAsync);
 
     public async Task StopAsync(string infoHashHex) => await WithManager(infoHashHex, StopManagerAsync);
 
@@ -306,6 +306,72 @@ public sealed class TorrentEngine : IAsyncDisposable
         await DeleteCacheFileAsync(_engine.Settings.GetFastResumePath(manager.InfoHashes)).ConfigureAwait(false);
         await DeleteCacheFileAsync(manager.MetadataPath).ConfigureAwait(false); // its copy in the cache
         lock (_seedOnlyInfoHashes) _seedOnlyInfoHashes.Remove(hashHex);
+    }
+
+    /// <summary>How long a torrent may stay in Starting before <see cref="StartManagerAsync"/> takes it to be stuck.</summary>
+    internal TimeSpan StartingGrace { get; set; } = TimeSpan.FromSeconds(5);
+
+    // With the 5 second grace and as long again between tries, about two minutes.
+    private const int MaxStartRetries = 12;
+
+    private readonly CancellationTokenSource _lifetime = new();
+
+    /// <summary>
+    /// Starts a torrent and watches that it gets going. MonoTorrent saves the resume data of a complete
+    /// torrent before it leaves Starting (or Hashing, if it had to be checked), in a task nobody awaits, so if
+    /// that file is busy (see <see cref="StopManagerAsync"/>) the write throws unseen and the torrent stays
+    /// there for good. A torrent that sticks is stopped and started again, until the file is free or the tries
+    /// run out.
+    /// </summary>
+    private async Task StartManagerAsync(TorrentManager manager)
+    {
+        await manager.StartAsync().ConfigureAwait(false);
+        _ = RestartWhileStuckAsync(manager);
+    }
+
+    private async Task RestartWhileStuckAsync(TorrentManager manager)
+    {
+        try
+        {
+            for (var retry = 0; await StaysStartingAsync(manager).ConfigureAwait(false); retry++)
+            {
+                await StopManagerAsync(manager).ConfigureAwait(false);
+                if (retry == MaxStartRetries) return; // left Stopped: the user can see that, and start it again
+
+                await Task.Delay(StartingGrace, _lifetime.Token).ConfigureAwait(false);
+                if (manager.State != TorrentState.Stopped) return; // the user has done something meanwhile
+                await manager.StartAsync().ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+            // Shutting down, or removed, or stopped by the user at the same moment.
+        }
+    }
+
+    /// <summary>
+    /// True if the torrent stays in Starting for <see cref="StartingGrace"/>; it is normally there for a
+    /// moment. A torrent that has to be hashed on the way (no resume file, or an unusable one) is Hashing
+    /// until MonoTorrent has saved the new file, so Hashing counts once the hashing is done. False as soon as
+    /// the torrent is in any other state.
+    /// </summary>
+    private async Task<bool> StaysStartingAsync(TorrentManager manager)
+    {
+        long? since = null;
+        while (manager.State is TorrentState.Starting or TorrentState.Hashing)
+        {
+            if (manager.State == TorrentState.Starting || manager.HashChecked)
+            {
+                since ??= Environment.TickCount64;
+                if (Environment.TickCount64 - since >= (long)StartingGrace.TotalMilliseconds) return true;
+            }
+            else
+            {
+                since = null; // still checking the files, which can take a long time
+            }
+            await Task.Delay(100, _lifetime.Token).ConfigureAwait(false);
+        }
+        return false;
     }
 
     /// <summary>
@@ -401,6 +467,8 @@ public sealed class TorrentEngine : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _lifetime.Cancel(); // no more restarts of torrents that were stuck while starting
+
         // MonoTorrent can throw from StopAllAsync (e.g. ObjectDisposedException) when a torrent is
         // still starting or hashing - such as a share resumed at launch when the user closes the
         // window straight away. We're shutting down regardless, so never let that escape.

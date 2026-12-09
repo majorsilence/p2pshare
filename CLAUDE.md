@@ -316,9 +316,21 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   unregistering the torrent. This made "Stop Sharing" throw once in CI (probably a virus scanner
   reading the new file; the log can't show it). So stop through `TorrentEngine.StopManagerAsync`,
   and remove with `KeepAllData` and delete the files with `DeleteCacheFileAsync` (tests in
-  `ServiceTests`). **Not handled:** starting a complete torrent saves it too, unguarded, in a task
-  nobody awaits, so by the code a busy file would leave the torrent in Starting until it is stopped
-  and started again (not reproduced).
+  `ServiceTests`).
+- **A busy fast-resume file leaves a starting torrent in Starting (or Hashing) for good** (3.0.2,
+  reproduced). `TorrentManager.StartAsync` runs `StartingMode.WaitForStartingToComplete` as a task
+  nobody awaits, and that saves a complete torrent's resume file with no try/catch before leaving
+  Starting; a torrent that had to be hashed first (no resume file, or an unusable one, as after a
+  restart) stays in `Hashing` with `HashChecked` true while it saves. If the write throws, nothing
+  sees it and the state never changes: stop and start by hand is the only way out of stock
+  MonoTorrent. So every start goes through `TorrentEngine.StartManagerAsync`, which watches the
+  torrent (`StaysStartingAsync`: Starting, or Hashing once the check is done, for `StartingGrace`,
+  5 s) and, if it sticks, stops it, waits and starts it again, up to 12 times; after that it is left
+  Stopped, which the user can see and start. Tests in `ServiceTests` (stop and resume with the file
+  held, held for good, and a restart with an unusable resume file) failed on the 3.0.2 behaviour
+  (state still Starting/Hashing after 60 s) and pass with the watcher. The Hashing case is
+  Windows only: elsewhere MonoTorrent deletes an unusable resume file (allowed while it is open) and
+  writes a new one, so on Linux nothing stays busy and the test is skipped there.
 
 ### Browser (WebAssembly)
 

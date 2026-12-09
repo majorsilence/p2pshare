@@ -215,6 +215,106 @@ public class ServiceTests
         Assert.False(File.Exists(resumeFile));
     }
 
+    /// <summary>
+    /// MonoTorrent saves the resume data of a complete torrent while it is still in the Starting state and
+    /// lets a failure to write the file escape from a task nobody awaits, so a busy file left the torrent in
+    /// Starting for good (CLAUDE.md, "MonoTorrent").
+    /// </summary>
+    [Fact]
+    public async Task A_finished_share_that_starts_while_its_resume_file_is_busy_ends_up_seeding_once_it_is_free()
+    {
+        using var dir = new TempDir();
+        await using var service = NewService(OfflineSettings(dir));
+        await service.StartAsync();
+        service.Engine.StartingGrace = TimeSpan.FromMilliseconds(250);
+        var (holder, _, infoHash) = await ShareWithBusyResumeFileAsync(service, dir);
+        Task release;
+        using (holder)
+        {
+            await service.Engine.StopAsync(infoHash);
+            release = Task.Delay(1500).ContinueWith(_ => holder.Dispose());
+
+            await service.Engine.ResumeAsync(infoHash);
+
+            Assert.True(await Net.WaitUntilAsync(
+                () => service.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Seeding,
+                TimeSpan.FromSeconds(60)),
+                $"the share stayed in {service.Engine.GetSnapshots().Single().State}");
+        }
+        await release;
+    }
+
+    /// <summary>
+    /// The other way in: a share that has to be hashed again at a restart (its resume file is unusable)
+    /// is hashed in the Hashing state, and MonoTorrent writes the new resume file before it leaves it.
+    /// Windows only: elsewhere MonoTorrent deletes the unusable file, which works on an open file, and
+    /// writes a new one, so nothing is busy (seen in a Linux container: the holder kept the old one).
+    /// </summary>
+    [Fact]
+    public async Task A_share_that_is_hashed_again_at_a_restart_ends_up_seeding_though_its_resume_file_is_busy_for_a_while()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Only Windows keeps MonoTorrent from replacing a resume file that is open.");
+        using var dir = new TempDir();
+        var file = dir.File("share-me.bin");
+        File.WriteAllBytes(file, Enumerable.Range(0, 200_000).Select(i => (byte)(i * 31)).ToArray());
+
+        await using (var service = NewService(OfflineSettings(dir)))
+        {
+            await service.StartAsync();
+            Assert.True(await service.AddSharedPathAsync(file));
+            Assert.True(await Net.WaitUntilAsync(
+                () => service.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Seeding,
+                TimeSpan.FromSeconds(30)));
+        }
+
+        // Unreadable, so the torrent is hashed again, and busy.
+        var resumeFile = Assert.Single(Directory.GetFiles(dir.Path, "*.fresume", SearchOption.AllDirectories));
+        File.WriteAllText(resumeFile, "not a resume file");
+        var holder = new FileStream(resumeFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Task release;
+        using (holder)
+        {
+            await using var restarted = NewService(AppSettings.Load(dir.Path));
+            restarted.Engine.StartingGrace = TimeSpan.FromMilliseconds(250);
+            await restarted.StartAsync();
+            // Started late, so that it is still busy when MonoTorrent has hashed the share and saves the file.
+            release = Task.Delay(1500).ContinueWith(_ => holder.Dispose());
+
+            Assert.True(await Net.WaitUntilAsync(
+                () => restarted.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Seeding,
+                TimeSpan.FromSeconds(60)),
+                $"the share stayed in {restarted.Engine.GetSnapshots().Single().State}");
+        }
+        await release;
+    }
+
+    [Fact]
+    public async Task A_share_whose_resume_file_stays_busy_is_stopped_not_left_starting()
+    {
+        using var dir = new TempDir();
+        await using var service = NewService(OfflineSettings(dir));
+        await service.StartAsync();
+        service.Engine.StartingGrace = TimeSpan.FromMilliseconds(250);
+        var (holder, _, infoHash) = await ShareWithBusyResumeFileAsync(service, dir);
+        using (holder)
+        {
+            await service.Engine.StopAsync(infoHash);
+            await service.Engine.ResumeAsync(infoHash);
+
+            // Stopped is a state the user can see and start again; Starting never ends.
+            Assert.True(await Net.WaitUntilAsync(
+                () => service.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Stopped,
+                TimeSpan.FromSeconds(60)),
+                $"the share stayed in {service.Engine.GetSnapshots().Single().State}");
+        }
+
+        // With the file free again, starting works as usual.
+        await service.Engine.ResumeAsync(infoHash);
+        Assert.True(await Net.WaitUntilAsync(
+            () => service.Engine.GetSnapshots().Single().State == MonoTorrent.Client.TorrentState.Seeding,
+            TimeSpan.FromSeconds(30)));
+    }
+
     [Fact]
     public async Task Sharing_a_path_that_does_not_exist_fails_without_being_remembered()
     {
