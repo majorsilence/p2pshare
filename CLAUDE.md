@@ -181,7 +181,9 @@ Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders ev
   Avalonia internally (`AvaloniaBootstrap` is internal) without a name, and setting
   `Avalonia.Application.Current.Name` afterwards, even on `Shown`, doesn't change it (tried on a
   macOS runner). Fixing it needs a hook in Majorsilence.Forms or native calls. `Startup.cs` decides where the engine runs: `--connect`, else a service
-  found in the data folder, else its own engine behind the instance lock.
+  found in the data folder, else its own engine behind the instance lock. **The look is
+  `p2pshare.css`** (light and dark, one file, embedded in this assembly and in `P2PShare.Web`), loaded
+  by `AppTheme.cs` (see "The window's look" below).
 - `tests/P2PShare.Core.Tests/`, `tests/P2PShare.Desktop.Tests/`, `tests/P2PShare.Service.Tests/` — xunit.v3.
 
 ### Why a second, hand-rolled DHT implementation instead of just using MonoTorrent's?
@@ -242,6 +244,12 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   use `Dialogs/Ask.cs`), and anything a browser can't do (processes, paths) guarded by
   `OperatingSystem.IsBrowser()` or kept in `LocalEngine.cs`. Lay out from `Responsive`, not from
   fixed coordinates.
+- **Colours and fonts live in `p2pshare.css`, not in code.** A value set on a control beats every rule
+  and ignores dark mode, so no tab or dialog sets `BackColor`, `ForeColor` or `Font`. A control that
+  needs a variant takes a style class (`primary`, `status`, `mono`, `console`, `statusbar`), and the
+  class gets its rule in the sheet. `ThemeTests` fails on a sheet with a warning, on a class that has
+  no rule (or a rule nothing uses), and on a control type the window uses that the sheet neither styles
+  nor lists as left to the theme tokens.
 
 ## Non-obvious gotchas found the hard way
 
@@ -366,7 +374,16 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - Browser pane phone emulation (width under 768) reports a pixel ratio of 2 but sizes the canvas at 1x,
   so everything looks twice as big. It is the emulation, not the app: check with `devicePixelRatio`
   forced to 1 before the app starts. Touch scrolling can be exercised with synthetic touch
-  `PointerEvent`s.
+  `PointerEvent`s. To force it: open a same-origin text page (`/app.css`) in the tab, set the mobile
+  preset, define `window.devicePixelRatio` as 1 with `Object.defineProperty`, then
+  `document.open(); document.write(await (await fetch('/')).text()); document.close()` (an inline
+  `<script>` in the page is blocked by its Content-Security-Policy, so it has to be set first).
+- Fonts and glyphs in the browser: the framework's built-in fonts have no CJK, so a Chinese or Japanese
+  torrent name draws as boxes (not the theme's doing); a font looked up by name that the browser lacks, a
+  family list or a bold face, answers with its monospace default (see "The window's look").
+- Driving the page from the Browser pane: the `type` action doesn't reach a text box (the inserted-text
+  gap above); the `key` action with space-separated keys does, and `ctrl+a` then keys replaces the text.
+  The colour scheme (`resize_window` `colorScheme`) is followed live, with no reload.
 - **https behind a reverse proxy works** (checked 9 December 2026). The service ran in a Linux container
   (`mcr.microsoft.com/dotnet/sdk:10.0` plus `dotnet workload install wasm-tools` and python3, about
   270 MB, to run `build-web.sh` there), on a scratch `P2PSHARE_HOME` with one `--add-user` login, and
@@ -427,6 +444,50 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   layout behavior in isolation (a 10-line throwaway Form) before assuming your composition is wrong.
 - No visual designer exists yet for this framework — everything is hand-written control composition
   in code, same as this project already does.
+
+### The window's look (theme)
+
+- `src/P2PShare.Desktop/p2pshare.css` is all of it: `@theme "P2PShare" extends Light`, a `:root` palette
+  (`--page`, `--bar`, `--paper`, `--ink`, `--brand`, ...) mapped onto the framework's tokens, the same
+  names overridden in `@media (prefers-color-scheme: dark)`, then type rules and a few classes. It is an
+  embedded resource in `P2PShare.Desktop` and, under the same name, in `P2PShare.Web`
+  (`P2PShare.Desktop.p2pshare.css`). `AppTheme.Apply` loads it once, first thing in `MainForm`'s and
+  `StartupProblemForm`'s constructors: before the first control exists, and because the Avalonia backend
+  only reads the OS's dark setting once Avalonia has started, which constructing a `Form` does. A missing
+  resource or a sheet the framework refuses applies nothing, logs one line to stderr and leaves the
+  built-in theme (`AppTheme.TryLoad`, tested); it never stops startup.
+- **The View menu** (Match the system, Light, Dark) sets `UiState.ColorScheme`, saved with `SaveUi()`. On
+  System the window follows the OS live, and a browser follows `prefers-color-scheme` live.
+- **To change the look**, start the desktop window with `P2PSHARE_THEME_FILE` set to the sheet's path:
+  it is read instead of the embedded copy (not in a browser), so an edit needs only a restart, no
+  rebuild. Then run `ThemeTests`, which parses the sheet with the framework's own diagnostics and
+  fails on any error or warning. The web build embeds the file at build time like the desktop one.
+- What the framework's CSS subset can't do, found by trying it (26.11.20); the sheet works around each:
+  - Only `Button`, `LinkLabel` and `TrackBar` take the whole set of state pseudo-classes (`:hover`, `:active`, `:disabled`, `:focus-visible`);
+    `TextBox` takes `:focus`. A `Button` state must set `color` itself or the text keeps the last one.
+    Tabs, menus and list rows have no `:hover` of their own: `TabStrip::item:hover`,
+    `Menu::item:hover`, `ListView::selection`. A tab strip shows hover only with `TabControl.HotTrack`
+    (set in `MainForm`).
+  - A read-only `TextBox` ignores a rule's background and paints the window colour, so the log
+    (`TextBox.console`) sets a text colour only.
+  - A `GroupBox`'s frame comes from `--border-low-color` (an etch from `--control-high-color`, set to the
+    page colour so it vanishes) and cannot be rounded by a rule. There is no `ListView::header` part:
+    the headers take `--control-mid-color`. The title bar takes `--accent-color-2` and
+    `--foreground-color-on-accent`; both are neutral here, so the bar matches the menu in light and dark.
+  - A rounded border of width 0 drew a one-pixel Skia hairline in 26.11.20, boxing the window's caption
+    buttons (they are `Button`s). The sheet's `Button` therefore has a 1 px *transparent* border. Fixed in
+    Majorsilence.Forms [#766](https://github.com/majorsilence/Majorsilence.Forms/pull/766); once a release
+    carries it, `border: none` is fine again.
+  - A `font-family` list is resolved by name, and a browser's font manager answers a name it doesn't know
+    with its default face, a monospace one. Naming "Segoe UI" first turned the whole browser UI into
+    typewriter text. So the sheet names no family for the window (the framework picks Segoe UI on
+    Windows and a built-in font in a browser); `TextBox.mono` names Consolas and friends, and gets
+    monospace in a browser, which is what it wants. The window's size is `Form { font-size: 12px }`,
+    what `MainForm`'s `Font = Tahoma 9` was before the theme: `Responsive`'s toolbar and column widths
+    are measured for it, and 13 px clipped "Copy magnet link" and pushed the fifth tab off a 375 px phone
+    (the framework's own default is 14, bigger still). Don't set `--font-size` or `--item-font-size`.
+    The sheet has no `font-weight` either: the same by-name lookup finds no bold face in a browser, and
+    a bold primary button came out monospace. `ThemeTests` checks all of this.
 
 ## Tested on a real network
 
@@ -497,6 +558,13 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - Not yet checked by eye in the real window: header-click sorting, the Yes/No box on Remove, the tab
   highlight after Ctrl+F, the restored window size, and the index row on the Network tab (limits,
   "Prune now", "Shrink file"). They are covered only by headless tests, if at all.
+- **The theme is new** (`p2pshare.css`, see "The window's look"). Looked at by eye on Windows: the desktop
+  window in light and dark, every tab, the View menu, a context menu, hover and selection; and in the
+  browser (Chromium pane) at 375, 768 and 1280 px in light and dark, following the pane's colour scheme
+  live, with the sign-in page. Not looked at: the "Show files" dialog, the About box and the Remove
+  confirmation in the final sheet; macOS and Linux (no Segoe UI there, the framework picks another face);
+  Safari, Firefox, a real phone. Everything else about it is covered by `ThemeTests` only, which can't
+  judge appearance.
 - **Seeder counts go stale in a large index.** One batch of 70 every 15 seconds means a full pass
   over 66,000 rows takes about four hours, far longer than the 30-minute refresh age.
 - Search covers torrent names only, not the file names inside a torrent.
