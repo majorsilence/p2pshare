@@ -11,6 +11,8 @@
   <ItemGroup>
     <!-- The window's own icon (AppIdentity); the line above only marks the .exe. -->
     <EmbeddedResource Include="..\..\assets\p2pshare.ico" LogicalName="P2PShare.Desktop.p2pshare.ico" />
+    <!-- The window's theme (AppTheme); the browser build embeds the same file. -->
+    <EmbeddedResource Include="p2pshare.css" LogicalName="P2PShare.Desktop.p2pshare.css" />
   </ItemGroup>
 
   <ItemGroup>

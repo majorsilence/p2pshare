@@ -23,7 +23,6 @@ public sealed partial class SettingsTab : UserControl
     public SettingsTab(IShareClient client)
     {
         _client = client;
-        BackColor = Theme.PanelBackground;
         AutoScroll = true;
 
         var downloadsGroup = new GroupBox { Text = "Downloads" };
@@ -67,9 +66,9 @@ public sealed partial class SettingsTab : UserControl
         _trackers = new TextBox
         {
             Multiline = true,
-            Font = new Font("Consolas", 9f, bold: false, italic: false),
             Text = trackerText,
         };
+        _trackers.StyleClasses.Add("mono");
         _trackersForLookups = new CheckBox { Height = 24, Checked = client.Settings.UseTrackersForLookups };
         _seederCounts = new CheckBox { Height = 24, Checked = client.Settings.ScrapeSeederCounts };
         var resetTrackers = new Button { Text = "Reset to defaults" };
@@ -83,6 +82,7 @@ public sealed partial class SettingsTab : UserControl
         var hint = new Label { Text = "Ports and bandwidth apply on the next start. Tracker edits apply to anything added afterwards." };
 
         var save = new Button { Text = "Save Settings" };
+        save.StyleClasses.Add("primary");
         save.Click += async (_, _) => await SaveAsync();
 
         Controls.Add(downloadsGroup);

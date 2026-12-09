@@ -24,10 +24,10 @@ public sealed partial class DownloadsTab : UserControl
     public DownloadsTab(IShareClient client)
     {
         _client = client;
-        BackColor = Theme.PanelBackground;
 
         _topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
         var addMagnet = new Button { Text = "Add Magnet..." };
+        addMagnet.StyleClasses.Add("primary");
         addMagnet.Click += (_, _) => AddMagnet();
         var addTorrent = new Button { Text = "Add .torrent..." };
         addTorrent.Click += (_, _) => AddTorrentFile();
@@ -54,6 +54,7 @@ public sealed partial class DownloadsTab : UserControl
         foreach (var item in _tools) _topPanel.Controls.Add(item.Control);
 
         _statusLabel = new Label { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft };
+        _statusLabel.StyleClasses.Add("status");
 
         _list = new ListView
         {

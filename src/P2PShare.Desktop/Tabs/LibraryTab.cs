@@ -23,10 +23,10 @@ public sealed partial class LibraryTab : UserControl
     public LibraryTab(IShareClient client)
     {
         _client = client;
-        BackColor = Theme.PanelBackground;
 
         _topPanel = new Panel { Dock = DockStyle.Top, Height = 44 };
         var addFolder = new Button { Text = "Share Folder..." };
+        addFolder.StyleClasses.Add("primary");
         addFolder.Click += (_, _) => ShareFolder();
         var addFile = new Button { Text = "Share File..." };
         addFile.Click += (_, _) => ShareFile();
@@ -47,6 +47,7 @@ public sealed partial class LibraryTab : UserControl
         foreach (var item in _tools) _topPanel.Controls.Add(item.Control);
 
         _statusLabel = new Label { Dock = DockStyle.Bottom, Height = 24, TextAlign = ContentAlignment.MiddleLeft, Text = Hint };
+        _statusLabel.StyleClasses.Add("status");
 
         _list = new ListView
         {

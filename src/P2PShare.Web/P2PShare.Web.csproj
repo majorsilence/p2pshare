@@ -29,10 +29,12 @@
   <!-- The window's own sources. What needs the engine (LocalEngine.cs) or a desktop (Program, Startup,
        AppIdentity, StartupProblemForm) stays out. -->
   <ItemGroup>
-    <Compile Include="..\P2PShare.Desktop\MainForm.cs;..\P2PShare.Desktop\Responsive.cs;..\P2PShare.Desktop\Theme.cs" LinkBase="Window" />
+    <Compile Include="..\P2PShare.Desktop\MainForm.cs;..\P2PShare.Desktop\Responsive.cs;..\P2PShare.Desktop\AppTheme.cs" LinkBase="Window" />
     <Compile Include="..\P2PShare.Desktop\UiHelpers.cs;..\P2PShare.Desktop\ListViewSync.cs" LinkBase="Window" />
     <Compile Include="..\P2PShare.Desktop\Tabs\*.cs" LinkBase="Window\Tabs" />
     <Compile Include="..\P2PShare.Desktop\Dialogs\Ask.cs;..\P2PShare.Desktop\Dialogs\FilesDialog.cs;..\P2PShare.Desktop\Dialogs\PromptDialog.cs" LinkBase="Window\Dialogs" />
+    <!-- The same theme sheet as the desktop window, under the name AppTheme looks for. -->
+    <EmbeddedResource Include="..\P2PShare.Desktop\p2pshare.css" LogicalName="P2PShare.Desktop.p2pshare.css" />
   </ItemGroup>
 
 </Project>

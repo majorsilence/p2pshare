@@ -29,6 +29,9 @@ public sealed class UiState
 
     public string SearchSort { get; set; } = "Default";
     public bool SearchSortDescending { get; set; } = true;
+
+    /// <summary>"System" (follow the operating system or the browser), "Light" or "Dark".</summary>
+    public string ColorScheme { get; set; } = "System";
 }
 
 public sealed class AppSettings

@@ -21,6 +21,7 @@ public sealed partial class MainForm : Form
     private readonly Timer _statusTimer;
     private readonly TabControl _tabs;
     private readonly SearchTab _searchTab;
+    private readonly Dictionary<string, ToolStripMenuItem> _appearanceItems = new();
     private string _connectionText = "";
 
     /// <param name="signOut">Ends a browser's session; null for a window, which has none.</param>
@@ -29,6 +30,7 @@ public sealed partial class MainForm : Form
         _client = client;
         _signOut = signOut;
         var ui = client.Ui;
+        AppTheme.Apply(ui.ColorScheme); // before the first control, so none is made with the built-in look
 
         Text = client.IsRemote ? $"P2PShare - {client.Description}" : "P2PShare - DHT File Sharing";
         AppIdentity.Apply(this);
@@ -38,13 +40,11 @@ public sealed partial class MainForm : Form
         MinimumSize = SmallestWindow;
         StartPosition = FormStartPosition.CenterScreen;
         if (ui.Maximized) WindowState = FormWindowState.Maximized;
-        BackColor = Theme.WindowBackground;
-        Font = new Font("Tahoma", 9f, bold: false, italic: false);
 
         // This backend docks children in the order they're added, so the Dock.Fill control must
         // be added first - otherwise it claims the whole client area before the top/bottom bars
         // reserve their space, and the tab strip ends up painted underneath the menu.
-        _tabs = new TabControl { Dock = DockStyle.Fill };
+        _tabs = new TabControl { Dock = DockStyle.Fill, HotTrack = true }; // HotTrack: the theme's hovered-tab look
         _searchTab = new SearchTab(client);
         _tabs.TabPages.Add(MakeTabPage("Search", _searchTab));
         _tabs.TabPages.Add(MakeTabPage("Downloads", new DownloadsTab(client)));
@@ -67,8 +67,11 @@ public sealed partial class MainForm : Form
         // The framework's status strip gives every item the same fixed width, which cuts a service's
         // address short; two labels laid out here fit any width.
         _statusBar = new Panel { Dock = DockStyle.Bottom, Height = 24 };
+        _statusBar.StyleClasses.Add("statusbar");
         _statusLabel = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
         _indexLabel = new Label { Dock = DockStyle.Right, Width = 130, TextAlign = ContentAlignment.MiddleRight };
+        _statusLabel.StyleClasses.Add("status");
+        _indexLabel.StyleClasses.Add("status");
         _statusBar.Controls.Add(_statusLabel);
         _statusBar.Controls.Add(_indexLabel);
         Controls.Add(_statusBar);
@@ -106,13 +109,32 @@ public sealed partial class MainForm : Form
         var transfers = new ToolStripMenuItem("&Transfers");
         transfers.DropDownItems.Add(new ToolStripMenuItem("Open &Downloads Folder", null, async (_, _) => await OpenDownloadsFolderAsync()));
 
+        // Light, dark, or whatever the system (a browser: the page's setting) says.
+        var view = new ToolStripMenuItem("&View");
+        var current = AppTheme.Normalize(_client.Ui.ColorScheme);
+        foreach (var (scheme, text) in new[] { ("System", "&Match the system"), ("Light", "&Light"), ("Dark", "&Dark") })
+        {
+            var item = new ToolStripMenuItem(text, null, (_, _) => ChooseAppearance(scheme)) { Checked = scheme == current };
+            _appearanceItems[scheme] = item;
+            view.DropDownItems.Add(item);
+        }
+
         var help = new ToolStripMenuItem("&Help");
         help.DropDownItems.Add(new ToolStripMenuItem("&About P2PShare", null, async (_, _) => await ShowAboutAsync()));
 
         menu.Items.Add(file);
         menu.Items.Add(transfers);
+        menu.Items.Add(view);
         menu.Items.Add(help);
         return menu;
+    }
+
+    private void ChooseAppearance(string scheme)
+    {
+        lock (_client.Settings.SyncRoot) _client.Ui.ColorScheme = scheme;
+        AppTheme.SetColorScheme(scheme);
+        foreach (var (name, item) in _appearanceItems) item.Checked = name == scheme;
+        SaveUiState();
     }
 
     private async Task OpenDownloadsFolderAsync()

@@ -1,0 +1,301 @@
+/* P2PShare's look, in Majorsilence.Forms' CSS subset (docs/theming.md in that repository).
+   Embedded in the window and in the browser build (see AppTheme.cs). To try a change without
+   rebuilding, start the desktop window with P2PSHARE_THEME_FILE set to this file's path.
+
+   Light and dark share every rule. Only the palette below changes, so nothing moves when the system
+   (or the View > Appearance menu) switches. The accent is the green of the app icon.
+
+   Keep it free of warnings: tests/P2PShare.Desktop.Tests/ThemeTests.cs parses it and fails on any
+   (an unused variable, a property a control ignores), and on a control type the window uses that has
+   no rule here and is not in that test's list of types left on purpose to the theme tokens. */
+@theme "P2PShare" extends Light;
+
+:root {
+  /* Surfaces, from the back to the front: the window, a raised bar, paper for lists and inputs. */
+  --page: #f3f5f7;
+  --bar: #ffffff;
+  --header: #edf0f3;
+  --paper: #ffffff;
+  --button-face: #e6eaef;
+  --button-hover: #dce2e8;
+  --button-active: #cdd5dd;
+  --button-disabled: #eceff2;
+
+  /* Lines. */
+  --line: #dde2e8;
+  --line-strong: #c3cad3;
+
+  /* Text. */
+  --ink: #1b232c;
+  --ink-muted: #5d6874;
+  --ink-disabled: #a2abb5;
+
+  /* Accent: the buttons and the selected tab; --brand-text is the accent as text on the page. */
+  --brand: #0e8a5b;
+  --brand-strong: #0a6f48;
+  --brand-text: #0a6f48;
+  --brand-ring: rgb(14 138 91 / 40%);
+  --on-brand: #ffffff;
+  --brand-hover: #0b7a50;
+
+  /* Rows: under the pointer, and chosen. */
+  --row-hover: #eef5f1;
+  --row-selected: #d3ebdf;
+
+  --scroll-thumb: #bcc4ce;
+
+  /* The framework's theme tokens. The title bar is drawn from --accent-color-2 and the text on it from
+     --foreground-color-on-accent: both are neutral here, so the bar matches the menu under it in light
+     and dark alike (the accent green with white text looked loud, and clashed in dark mode). */
+  --accent-color: var(--brand);
+  --accent-color-2: var(--bar);
+  --background-color: var(--page);
+  --control-low-color: var(--paper);
+  --control-mid-color: var(--header);
+  --control-mid-high-color: var(--page);
+  --control-high-color: var(--page);
+  --control-very-high-color: var(--ink-muted);
+  --control-highlight-low-color: var(--row-hover);
+  --control-highlight-mid-color: var(--row-selected);
+  --control-highlight-high-color: var(--brand);
+  --border-low-color: var(--line);
+  --border-mid-color: var(--line-strong);
+  --border-high-color: var(--ink-muted);
+  --foreground-color: var(--ink);
+  --foreground-color-on-accent: var(--ink);
+  --foreground-disabled-color: var(--ink-disabled);
+  --text-selection-background-color: rgb(14 138 91 / 28%);
+  --warning-highlight-color: #d6402f;
+
+  /* No font family is set for the window (no --ui-font, nothing on Form): the framework picks the platform's
+     UI font (Segoe UI on Windows) and, in the browser, a font it carries. A family list in this sheet is
+     resolved by name, and a browser's font manager answers a name it doesn't know with its default face (a
+     monospace one), so naming Segoe UI first turned the whole browser UI into typewriter text. The size is
+     on Form below. */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #14181c;
+    --bar: #1b2026;
+    --header: #20262d;
+    --paper: #1b2026;
+    --button-face: #262d35;
+    --button-hover: #2f3842;
+    --button-active: #3a4450;
+    --button-disabled: #1a1f25;
+
+    --line: #2b323a;
+    --line-strong: #3b444e;
+
+    --ink: #e4e8ec;
+    --ink-muted: #98a3af;
+    --ink-disabled: #5f6a76;
+
+    --brand: #34c77b;
+    --brand-strong: #2fb572;
+    --brand-text: #4fd993;
+    --brand-ring: rgb(52 199 123 / 45%);
+    --on-brand: #04170f;
+    --brand-hover: #4dd68f;
+
+    --row-hover: #20282a;
+    --row-selected: #1f4a3a;
+
+    --scroll-thumb: #46505b;
+
+    --text-selection-background-color: rgb(52 199 123 / 35%);
+    --warning-highlight-color: #ff7366;
+  }
+}
+
+/* The window. Its colours and size are what every control without its own draws with. The size is 12 px
+   (9 pt), what the window's code set before the theme existed: Responsive's toolbar and column widths are
+   measured for it, and 13 px clipped "Copy magnet link" and pushed the fifth tab off a 375 px phone. */
+Form {
+  background-color: var(--page);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+/* Buttons are tonal: a filled face with no visible edge (the border is there, transparent, so a
+   button is the same size in every state). A hairline would also show on the window's own caption
+   buttons, which are Buttons too and take this rule. The main action of a page is Button.primary. */
+Button {
+  background-color: var(--button-face);
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+  transition: background-color 120ms ease-out, color 120ms ease-out, outline-color 120ms ease-out;
+}
+
+Button:hover {
+  background-color: var(--button-hover);
+  color: var(--ink);
+}
+
+Button:active {
+  background-color: var(--button-active);
+  color: var(--ink);
+  transition-duration: 40ms;
+}
+
+Button:focus-visible {
+  outline-color: var(--brand-ring);
+}
+
+Button:disabled {
+  background-color: var(--button-disabled);
+  color: var(--ink-disabled);
+}
+
+/* The main action: the accent fill says it. No font-weight here: a browser looks the bold face up by name, finds
+   none, and answers with its default (monospace) face, so a bold button read as typewriter text. */
+Button.primary {
+  background-color: var(--brand);
+  color: var(--on-brand);
+}
+
+Button.primary:hover {
+  background-color: var(--brand-hover);
+  color: var(--on-brand);
+}
+
+Button.primary:active {
+  background-color: var(--brand-strong);
+  color: var(--on-brand);
+}
+
+Button.primary:disabled {
+  background-color: var(--button-disabled);
+  color: var(--ink-disabled);
+}
+
+/* Inputs: a ring when focused, drawn as an outline so nothing moves. */
+TextBox, ComboBox, NumericUpDown {
+  background-color: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}
+
+TextBox {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  transition: border-color 120ms ease-out, outline-color 120ms ease-out;
+}
+
+TextBox:focus {
+  border-color: var(--brand);
+  outline-color: var(--brand-ring);
+}
+
+/* TextBox.mono is for text that is lined up or copied (trackers, the log); .console is the log. */
+TextBox.mono {
+  font-family: Consolas, "Cascadia Mono", "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+}
+
+/* The log is read-only, and a read-only text box paints the window colour (not a rule's background), so
+   it is a bordered mono box on the page with the accent as its text. */
+TextBox.console {
+  color: var(--brand-text);
+  border-radius: 0;
+}
+
+/* Lists. */
+ListView {
+  background-color: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+ListView::selection {
+  background-color: var(--row-selected);
+  color: var(--ink);
+}
+
+/* A group box paints its frame from --border-low-color (and an inner etch from --control-high-color, which
+   is the window colour here so it vanishes); a rule can't round or recolour it. */
+GroupBox {
+  color: var(--ink);
+}
+
+/* Tabs: the selected one is underlined in the accent. */
+TabControl {
+  background-color: var(--page);
+  border-color: var(--line);
+}
+
+TabStrip::item {
+  color: var(--ink-muted);
+}
+
+TabStrip::item:hover {
+  background-color: var(--row-hover);
+  color: var(--ink);
+}
+
+TabStrip::selected {
+  color: var(--brand-text);
+  border-bottom-color: var(--brand);
+  border-bottom-width: 3px;
+}
+
+/* Menus. */
+Menu {
+  background-color: var(--bar);
+}
+
+Menu::item {
+  color: var(--ink);
+}
+
+Menu::item:hover {
+  background-color: var(--row-hover);
+  color: var(--ink);
+}
+
+MenuDropDown {
+  background-color: var(--paper);
+  border-color: var(--line-strong);
+}
+
+MenuDropDown::item {
+  color: var(--ink);
+}
+
+MenuDropDown::item:hover {
+  background-color: var(--row-selected);
+  color: var(--ink);
+}
+
+ScrollBar {
+  background-color: var(--page);
+}
+
+ScrollBar::thumb {
+  background-color: var(--scroll-thumb);
+  border-color: var(--scroll-thumb);
+  border-radius: 4px;
+}
+
+ScrollBar::arrow {
+  background-color: var(--page);
+  border-color: var(--page);
+  color: var(--ink-muted);
+}
+
+/* The status bar under everything, and the quieter text of the status lines. */
+
+Panel.statusbar {
+  background-color: var(--bar);
+  border-top-width: 1px;
+  border-top-color: var(--line);
+}
+
+Label.status {
+  color: var(--ink-muted);
+}

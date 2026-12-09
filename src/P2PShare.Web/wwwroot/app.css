@@ -1,9 +1,26 @@
+/* The page behind the window and what shows before it starts. The colours are the window's own
+   (--page and --ink in src/P2PShare.Desktop/p2pshare.css), so there is no flash of another colour
+   between the page and the first frame, in light and in dark. */
+:root {
+  color-scheme: light dark;
+  --page: #f3f5f7;
+  --ink: #1b232c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #14181c;
+    --ink: #e4e8ec;
+  }
+}
+
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #f0f0f0;
-  font-family: system-ui, sans-serif;
+  background: var(--page);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, sans-serif;
 }
 
 /* The window fills the visible part of the screen: on a phone the browser's bars come and go. */
@@ -25,5 +42,5 @@ html, body {
   padding: 1rem;
   box-sizing: border-box;
   text-align: center;
-  color: #444;
+  color: var(--ink);
 }

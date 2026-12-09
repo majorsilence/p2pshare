@@ -59,7 +59,6 @@ public sealed partial class SearchTab : UserControl
     public SearchTab(IShareClient client)
     {
         _client = client;
-        BackColor = Theme.PanelBackground;
         var ui = client.Ui;
 
         _topPanel = new Panel { Dock = DockStyle.Top, Height = 80 };
@@ -88,6 +87,7 @@ public sealed partial class SearchTab : UserControl
         _hideAdult = new CheckBox { Height = 24, Text = "Hide adult", Checked = ui.HideAdult };
 
         var download = new Button { Text = "Download" };
+        download.StyleClasses.Add("primary");
         download.Click += (_, _) => DownloadSelected();
         var showFiles = new Button { Text = "Show files..." };
         showFiles.Click += (_, _) => ShowFiles();
@@ -116,6 +116,7 @@ public sealed partial class SearchTab : UserControl
             TextAlign = ContentAlignment.MiddleLeft,
             Text = "Loading the index...",
         };
+        _statusLabel.StyleClasses.Add("status");
 
         Results = new ListView
         {

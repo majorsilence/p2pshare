@@ -26,6 +26,7 @@ public sealed class PromptDialog : Form
 
         var cancel = new Button { Text = "Cancel", Left = client.Width - 97, Top = 92, Width = 85, Height = 32, DialogResult = DialogResult.Cancel };
         var ok = new Button { Text = "OK", Left = cancel.Left - 91, Top = 92, Width = 85, Height = 32, DialogResult = DialogResult.OK };
+        ok.StyleClasses.Add("primary");
 
         Controls.Add(label);
         Controls.Add(_input);

@@ -36,7 +36,6 @@ public sealed partial class NetworkTab : UserControl
     public NetworkTab(IShareClient client)
     {
         _client = client;
-        BackColor = Theme.PanelBackground;
 
         var statsPanel = new Panel { Dock = DockStyle.Top, Height = 258, AutoScroll = true };
 
@@ -99,10 +98,9 @@ public sealed partial class NetworkTab : UserControl
             Dock = DockStyle.Fill,
             Multiline = true,
             ReadOnly = true,
-            BackColor = Theme.ConsoleBackground,
-            ForeColor = Theme.ConsoleText,
-            Font = new Font("Consolas", 9f, bold: false, italic: false),
         };
+        _log.StyleClasses.Add("console");
+        _log.StyleClasses.Add("mono");
 
         Controls.Add(_log);
         Controls.Add(logLabel);

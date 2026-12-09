@@ -17,7 +17,6 @@ public sealed class FilesDialog : Form
         ClientSize = client;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
-        BackColor = Theme.PanelBackground;
 
         var summary = new Label
         {
@@ -31,6 +30,7 @@ public sealed class FilesDialog : Form
 
         var buttons = new Panel { Dock = DockStyle.Bottom, Height = 48 };
         var download = new Button { Left = 10, Top = 8, Width = 110, Height = 32, Text = "Download", DialogResult = DialogResult.OK };
+        download.StyleClasses.Add("primary");
         var close = new Button { Left = 128, Top = 8, Width = 90, Height = 32, Text = "Close", DialogResult = DialogResult.Cancel };
         buttons.Controls.Add(download);
         buttons.Controls.Add(close);

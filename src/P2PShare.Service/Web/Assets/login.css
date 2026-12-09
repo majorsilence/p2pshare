@@ -1,24 +1,25 @@
+/* The same palette as the window (src/P2PShare.Desktop/p2pshare.css), so signing in and the window after it look like one product. */
 :root {
   color-scheme: light dark;
-  --bg: #f3f5f4;
+  --bg: #f3f5f7;
   --card: #ffffff;
-  --text: #17211c;
-  --muted: #5d6b64;
-  --line: #c9d3ce;
-  --accent: #0f7a4a;
+  --text: #1b232c;
+  --muted: #5d6874;
+  --line: #c3cad3;
+  --accent: #0e8a5b;
   --accent-text: #ffffff;
   --error: #b3261e;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101513;
-    --card: #19211e;
-    --text: #e8eeea;
-    --muted: #9aa8a0;
-    --line: #34423b;
+    --bg: #14181c;
+    --card: #1b2026;
+    --text: #e4e8ec;
+    --muted: #98a3af;
+    --line: #3b444e;
     --accent: #34c77b;
-    --accent-text: #08210f;
+    --accent-text: #04170f;
     --error: #ff8a80;
   }
 }
@@ -45,7 +46,7 @@ main {
   max-width: 380px;
   background: var(--card);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 28px 24px 24px;
   text-align: center;
 }
@@ -63,7 +64,7 @@ input {
   min-height: 48px;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   /* 16px or more keeps iOS from zooming into the field. */
@@ -77,7 +78,7 @@ button {
   min-height: 48px;
   margin-top: 20px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--accent);
   color: var(--accent-text);
   font: inherit;
