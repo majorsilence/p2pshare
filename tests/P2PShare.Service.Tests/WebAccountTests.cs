@@ -349,6 +349,8 @@ public class WebAccountTests : IDisposable
     [InlineData("files.example.org", "https://evil.example", false)]
     [InlineData("files.example.org", "https://files.example.org.evil.example", false)]
     [InlineData("files.example.org:8443", "https://files.example.org:9999", false)]
+    // A proxy that sends Host without the port (nginx's $host) on a page that has one: the README says to use $http_host.
+    [InlineData("files.example.org", "https://files.example.org:8443", false)]
     [InlineData("files.example.org", "null", false)]
     [InlineData("files.example.org", "not a url", false)]
     [InlineData("files.example.org", "file:///etc/passwd", false)]

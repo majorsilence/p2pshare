@@ -403,11 +403,13 @@ the environment is visible to other users of the machine, so there is deliberate
     set beside `__Path`, and the service restarted when it is renewed.
   - *A reverse proxy* on the same machine that ends https and talks to `http://127.0.0.1:6980`
     (leave the service on loopback; no `--allow-insecure-remote` needed). It must pass the `Host`
-    header on, and the client's address and scheme in `X-Forwarded-For` / `-Proto` / `-Host` (the
+    header on, with its port if the page has one (nginx's `$host` drops it: use `$http_host`, or signing
+    in on any port but 443 answers 403 because the browser's `Origin` no longer matches the host), and
+    the client's address and scheme in `X-Forwarded-For` / `-Proto` / `-Host` (the
     service believes those headers only from a proxy on this machine, or from one named with
     `--trusted-proxy ADDRESS` when it listens on a network address with `--allow-insecure-remote`).
     Caddy: `files.example.org { reverse_proxy 127.0.0.1:6980 }`. nginx:
-    `location / { proxy_pass http://127.0.0.1:6980; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; client_max_body_size 6m; }`
+    `location / { proxy_pass http://127.0.0.1:6980; proxy_set_header Host $http_host; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; client_max_body_size 6m; }`
     (the service accepts a `.torrent` upload of up to 5 MB).
   - *An SSH tunnel* works as ever: `ssh -L 6980:127.0.0.1:6980 server`, then open `http://127.0.0.1:6980`
     (or `localhost`) in the browser on your own machine.

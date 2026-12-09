@@ -353,6 +353,32 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   so everything looks twice as big. It is the emulation, not the app: check with `devicePixelRatio`
   forced to 1 before the app starts. Touch scrolling can be exercised with synthetic touch
   `PointerEvent`s.
+- **https behind a reverse proxy works** (checked 9 December 2026). The service ran in a Linux container
+  (`mcr.microsoft.com/dotnet/sdk:10.0` plus `dotnet workload install wasm-tools` and python3, about
+  270 MB, to run `build-web.sh` there), on a scratch `P2PSHARE_HOME` with one `--add-user` login, and
+  Caddy (`local_certs`, `reverse_proxy 127.0.0.1:6980`) or nginx ran in containers sharing its network
+  namespace (`--network container:NAME`, so 127.0.0.1 is the service as the README says), ports published
+  on 127.0.0.1. Use a host name ending in `.localhost` (`p2pshare.localhost`): browsers resolve it to
+  loopback, and the service treats only `localhost` itself as local, so the cookie is `Secure` as on a real
+  name (on plain `localhost` it isn't). Seen: sign-in, a `Secure; HttpOnly; SameSite=Strict` cookie, 403 for
+  a change with no CSRF header, a foreign `Origin`, the upstream's own `Origin` or `Sec-Fetch-Site:
+  cross-site`, polling once a second over h2 and no WebSocket (Caddy's access log shows no upgrade), a
+  spoofed `X-Forwarded-*` from the client ignored by Caddy, `Prune now` from the real UI (a POST with
+  cookie and CSRF header), File > Sign out (cookie gone, back at the sign-in page). Same flow in Edge 158,
+  Firefox 159 and Playwright's WebKit build, all on Windows. A plain `http://0.0.0.0:...` is refused
+  (exit 2) and starts with `--allow-insecure-remote`; `http://x.localhost` is refused too.
+- **nginx's `$host` drops the port**, so the README's snippet answered sign-in with 403 on any port but
+  443 (`Origin: https://host:8444` against `Host: host`). It now says `$http_host`; Caddy passes `Host` on
+  unchanged. `A_request_is_from_the_page_when_its_origin_is_this_host` has the case.
+- **Driving browsers for this:** the built-in browser pane refuses a self-signed certificate
+  (ERR_CERT_AUTHORITY_INVALID, no click-through for a tool), and trusting the proxy's CA in the Windows
+  store is the owner's call. A scratch venv with `playwright` drove Edge (`channel="msedge"`,
+  `ignore_https_errors`) and Playwright's WebKit; the installed Firefox was driven with `selenium` (it
+  fetches geckodriver) with `accept_insecure_certs` and a throwaway profile. Playwright's own Firefox build
+  would not start here (side-by-side configuration error: a missing VC++ runtime). The WASM app makes its
+  requests from a worker, so `page.on("request")` misses them: count in the proxy's access log. The
+  canvas is clicked by coordinates (at 1100 px wide: File 25,15; Sign out 57,43; Network tab 255,45;
+  Prune now 778,297).
 
 ### Majorsilence.Forms
 
@@ -463,8 +489,11 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   and a stop announce each).
 - Android and iOS heads aren't scaffolded (README "Other platforms").
 - **The browser version is new.** Checked in the app's Chromium pane at phone, tablet and desktop
-  sizes, with synthetic touch for scrolling; not on a real phone, Safari or Firefox, and not over https
-  or behind a real proxy. About 8 MB to load (brotli). Sessions don't survive a restart, there are no
+  sizes, with synthetic touch for scrolling, and over https behind Caddy and nginx with a self-signed
+  certificate in Edge, Firefox 159 and Playwright's WebKit build on Windows (see "Browser
+  (WebAssembly)"). Not checked: a real phone, real Safari (Playwright's WebKit is not Safari), other
+  operating systems, a certificate a browser trusts, the service's own https, and a proxy on another
+  machine (`--trusted-proxy`). About 8 MB to load (brotli). Sessions don't survive a restart, there are no
   roles or password change in the page, and some characters (the arrows the window used) have no glyph
   in the browser's built-in fonts.
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
