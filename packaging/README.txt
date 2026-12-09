@@ -21,6 +21,11 @@ service/   The headless engine, for a server or to keep running with no window o
            Windows service, uninstall-service.ps1 removes it.
            Linux: p2pshare.service is a systemd unit that expects these files in
            /opt/p2pshare/service. The .deb and .rpm packages set all of that up for you.
+           macOS: install-service.sh (run it as yourself, from this folder) copies the service to
+           ~/Library/Application Support/P2PShare/service and runs it as a launchd job that starts
+           when you log in; sudo ./install-service.sh --system starts it at boot instead.
+           uninstall-service.sh removes it. Remove the quarantine flag first (below).
+           DEPLOYING.md, next to this file, covers every platform.
 
 Settings, the search index and the token live in ~/.p2pshare (set P2PSHARE_HOME to move them).
 Downloads go to ~/P2PShare Downloads unless changed in Settings.

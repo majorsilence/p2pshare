@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd job for the headless engine on macOS: the counterpart of deploy/p2pshare.service (systemd)
+  and packaging/windows/install-service.ps1. See DEPLOYING.md.
+
+  This file is a TEMPLATE. packaging/macos/install-service.sh fills in the @NAME@ placeholders,
+  copies the service to a stable folder, writes the result to ~/Library/LaunchAgents (starts when
+  you log in) or, for a system service, to /Library/LaunchDaemons (starts at boot) and loads it with
+  launchctl. Run `install-service.sh -h` for its options; one prints the finished file without
+  installing anything.
+
+  By hand: copy it, replace the placeholders, then
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.majorsilence.p2pshare.service.plist
+    launchctl bootout   gui/$(id -u)/io.github.majorsilence.p2pshare.service        (to stop and unload)
+  (for a LaunchDaemon, owned by root:wheel, mode 644: sudo launchctl bootstrap system <plist>).
+
+  It runs as you, not as a service account, so it uses the same data folder as the window
+  (~/.p2pshare) and a window started by you finds it by itself.
+
+  The marker comment RUN_AS below becomes the account the engine runs as (a UserName entry) for a
+  system service, and is removed for a login one.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.majorsilence.p2pshare.service</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>@SERVICE_DIR@/P2PShare.Service</string>
+  </array>
+
+  <!--RUN_AS-->
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- Settings, the search index, the token and the web logins. -->
+    <key>P2PSHARE_HOME</key>
+    <string>@DATA_DIR@</string>
+    <!-- "P2PShare Downloads" is made under this by default. -->
+    <key>HOME</key>
+    <string>@HOME@</string>
+    <!-- Loopback only. To use the web interface from other devices, put an https reverse proxy in
+         front of this, or listen with a certificate: P2PSHARE_URLS=https://0.0.0.0:7443 and a
+         Kestrel__Certificates__Default__Path (and __Password) entry here. -->
+    <key>P2PSHARE_URLS</key>
+    <string>http://127.0.0.1:6980</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Start it again after a crash (like Restart=on-failure), but not after a clean exit or a
+       `launchctl bootout`. -->
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+
+  <!-- Seconds launchd waits after SIGTERM before killing it: the engine stops its torrents and
+       closes the index first. -->
+  <key>ExitTimeOut</key>
+  <integer>60</integer>
+
+  <!-- Every metadata lookup and peer connection is a socket; a launchd job gets only 256 by default. -->
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>10240</integer>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>@LOG_DIR@/service.log</string>
+  <key>StandardErrorPath</key>
+  <string>@LOG_DIR@/service.log</string>
+</dict>
+</plist>

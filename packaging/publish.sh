@@ -81,18 +81,22 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/$name"
 cp -R "$out/desktop" "$out/service" "$stage/$name/"
-top_extras=(packaging/README.txt LICENSE LICENSE-MIT LICENSE-APACHE LICENSE-BSD-3-Clause)
+top_extras=(packaging/README.txt DEPLOYING.md LICENSE LICENSE-MIT LICENSE-APACHE LICENSE-BSD-3-Clause)
 # What each platform needs to run the service by hand from the zip.
 service_extras=()
 case "$rid" in
   win-*) service_extras+=(packaging/windows/install-service.ps1 packaging/windows/uninstall-service.ps1) ;;
   linux-*) service_extras+=(deploy/p2pshare.service) ;;
+  osx-*) service_extras+=(deploy/io.github.majorsilence.p2pshare.service.plist packaging/macos/install-service.sh packaging/macos/uninstall-service.sh) ;;
 esac
 copy_extras() {
   local dest=$1; shift
   for extra in "$@"; do
     cp "$extra" "$dest/"
-    chmod 0644 "$dest/$(basename "$extra")"
+    case "$extra" in
+      *.sh) chmod 0755 "$dest/$(basename "$extra")" ;;
+      *) chmod 0644 "$dest/$(basename "$extra")" ;;
+    esac
   done
 }
 copy_extras "$stage/$name" "${top_extras[@]}"

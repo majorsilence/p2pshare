@@ -226,12 +226,14 @@ tests/
   P2PShare.Service.Tests/     The headless service on a loopback port, with a remote client talking to it
 deploy/
   p2pshare.service            systemd unit (installed by the p2pshare-service package)
+  io.github.majorsilence.p2pshare.service.plist  launchd job template for macOS (install-service.sh fills it in)
+DEPLOYING.md                  Installing and running it on Windows, Linux and macOS, with a window or headless
 assets/                       The app icon: p2pshare.svg and the .ico, .icns and PNGs made from it
 packaging/                    Release packaging, run by .github/workflows/release.yml
   publish.sh                  Self-contained publish of the window and the service, and the zip
   build-web.sh                The browser version of the window, for the service's "web" folder
   linux/                      .deb and .rpm (nfpm configs, maintainer scripts, .desktop entry)
-  macos/                      P2PShare.app and the .dmg
+  macos/                      P2PShare.app and the .dmg; install-service.sh / uninstall-service.sh for the launchd job
   windows/                    Inno Setup installer, install-service.ps1 / uninstall-service.ps1
 ```
 
@@ -239,8 +241,9 @@ packaging/                    Release packaging, run by .github/workflows/releas
 
 Ready-made packages for Windows, macOS and Linux are attached to each
 [GitHub release](https://github.com/majorsilence/p2pshare/releases); they bring their own .NET
-runtime. See [Releases and packages](#releases-and-packages) for what each one installs. To run it
-from source instead, you need the .NET 10 SDK.
+runtime. See [Releases and packages](#releases-and-packages) for what each one installs, and
+[DEPLOYING.md](DEPLOYING.md) for installing and running them on Windows, Linux and macOS, with a window
+or headless. To run it from source instead, you need the .NET 10 SDK.
 
 ```bash
 dotnet build
@@ -274,7 +277,8 @@ The published folder needs the .NET 10 ASP.NET Core runtime on the machine it ru
 `--self-contained -r linux-x64` (or `win-x64`) to bring the runtime with it. The release packages
 set the service up for you: on Linux the `p2pshare-service` .deb or .rpm, on Windows the
 installer's "Run the engine as a Windows service" option (or `service\install-service.ps1` from
-the zip). See [Releases and packages](#releases-and-packages).
+the zip), on macOS `service/install-service.sh` from the zip. See
+[Releases and packages](#releases-and-packages) and [DEPLOYING.md](DEPLOYING.md).
 
 - **A window on the same machine finds it by itself.** The service leaves its address in its data
   folder, and a window started there connects to it (the status bar says "Connected to ..."; the
@@ -328,6 +332,11 @@ the zip). See [Releases and packages](#releases-and-packages).
   is only there at debug level, to keep it readable); under the Windows service host only warnings
   and errors reach the event log unless the log level is raised in its configuration. The window's
   Network tab shows the full log.
+- **On macOS**, `service/install-service.sh` from the zip copies the service to
+  `~/Library/Application Support/P2PShare/service`, writes a launchd job made from
+  `deploy/io.github.majorsilence.p2pshare.service.plist` to `~/Library/LaunchAgents` (starts at login) and
+  loads it; `sudo install-service.sh --system` makes it a LaunchDaemon (starts at boot). Either way it runs
+  as you, so it uses your `~/.p2pshare` and a window finds it by itself. `uninstall-service.sh` removes it.
 - **A window on the same machine as a system service** doesn't find it by itself: the service's
   data folder (`/var/lib/p2pshare/.p2pshare`, `C:\ProgramData\P2PShare`) is not the user's. Copy
   the token into a file of your own and start the window with `--connect http://127.0.0.1:6980
@@ -337,7 +346,8 @@ The release workflow installs every package on a fresh GitHub runner: the Linux 
 under systemd on Ubuntu (x64 and arm64) and Fedora (installed, enabled, answering its API,
 restarted by an upgrade, stopped by removal), and the Windows installer with its service option on
 Windows Server (registered, running, answering, data folder locked down, removed on uninstall).
-Neither has been run on someone's own machine yet. See "Known limitations".
+Neither has been run on someone's own machine yet, and the macOS launchd job has only had its job file
+checked as a valid property list: nothing has loaded it on a Mac. See "Known limitations".
 
 ### From a browser
 
@@ -462,9 +472,9 @@ published into separate folders because they use different versions of some fram
 
 | Package | What it installs |
 | --- | --- |
-| `p2pshare-<version>-<runtime>.zip` (osx-arm64, win-x64, win-arm64, linux-x64, linux-arm64) | `desktop/` (the window) and `service/` (the headless engine, with the web page in `service/web`), plus `install-service.ps1` on Windows and the systemd unit on Linux. Nothing is installed. |
+| `p2pshare-<version>-<runtime>.zip` (osx-arm64, win-x64, win-arm64, linux-x64, linux-arm64) | `desktop/` (the window) and `service/` (the headless engine, with the web page in `service/web`), plus `install-service.ps1` on Windows, the systemd unit on Linux and the launchd job with `install-service.sh` on macOS, and `DEPLOYING.md`. Nothing is installed. |
 | `p2pshare-<version>-win-x64-setup.exe`, `-win-arm64-setup.exe` | The window in `C:\Program Files\P2PShare`, the service in its `service` folder, a Start-menu shortcut, and optionally the Windows service (`install-service.ps1`). Uninstalling stops and removes the service; `C:\ProgramData\P2PShare` stays. Not code-signed, so SmartScreen warns. |
-| `p2pshare-<version>-osx-arm64.dmg` | `P2PShare.app` (the window) to drag into Applications. Signed ad hoc only and not notarized: macOS asks you to allow it (System Settings > Privacy & Security > Open Anyway, or `xattr -dr com.apple.quarantine /Applications/P2PShare.app`). The service is in the zip. |
+| `p2pshare-<version>-osx-arm64.dmg` | `P2PShare.app` (the window) to drag into Applications. Signed ad hoc only and not notarized: macOS asks you to allow it (System Settings > Privacy & Security > Open Anyway, or `xattr -dr com.apple.quarantine /Applications/P2PShare.app`). The service is in the zip, with `install-service.sh`. |
 | `p2pshare_<version>_<arch>.deb`, `p2pshare-<version>.<arch>.rpm` | The window in `/opt/p2pshare/desktop`, the `p2pshare` command and a menu entry. |
 | `p2pshare-service_<version>_<arch>.deb`, `p2pshare-service-<version>.<arch>.rpm` | The service in `/opt/p2pshare/service`, the `p2pshare.service` unit, a `p2pshare` system user with its home and data in `/var/lib/p2pshare`; the service is enabled and started on install, stopped by an upgrade and restarted after it, and stopped and disabled on removal. Its data and the user stay after removal (even a purge), because downloads live there. Token: `sudo cat /var/lib/p2pshare/.p2pshare/service-token`. |
 
@@ -540,7 +550,7 @@ goes to `artifacts/dist`.
 - **The web page's Content-Security-Policy allows `data:` scripts**, because the UI toolkit loads its
   own two browser scripts that way.
 - **Headless mode is new.** It has been run from a console on Windows and tested over loopback, but
-  not as a systemd or Windows service, not over https with a certificate, not with a window on another
+  not as a systemd, Windows or macOS launchd service, not over https with a certificate, not with a window on another
   machine, and the window has not been looked at while connected to one. The window and scripts share
   one token; only browsers have users, and every user has full control (there are no roles). The
   window and the web page poll once a second rather than being pushed changes. Sessions are kept in

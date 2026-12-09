@@ -72,6 +72,20 @@ regenerates the PNG, `.ico` and `.icns` files from it, which are committed becau
 build embeds the `.ico`. Licensing: MIT OR Apache-2.0 OR BSD-3-Clause (`LICENSE`, `LICENSE-*`),
 copyright "The P2PShare contributors"; the packages carry the license files.
 
+**Install docs**: `DEPLOYING.md` is the page for installing and running on each platform (window or
+headless); keep it in step when a package, a path or a port changes. The macOS service is not a package:
+the osx zip's `service/` folder carries `install-service.sh`, `uninstall-service.sh` and the launchd job
+template (`deploy/io.github.majorsilence.p2pshare.service.plist`, `@NAME@` placeholders filled in by
+`sed`; `--print-plist` shows the result on any OS). It copies the service to `~/Library/Application
+Support/P2PShare/service` and runs as the user (agent in `~/Library/LaunchAgents`, or with `--system` a
+daemon in `/Library/LaunchDaemons` with `UserName`), so the data folder is the window's and the window
+finds it. `macos/smoke-test.sh` lints both job files with `plutil`; **nothing has loaded one with
+`launchctl` on a Mac**, and the scripts were run here only against stand-in `launchctl`/`uname`/`curl`
+(agent mode, upgrade, uninstall, refusals; the `--system` branch only through `--print-plist`). Gotchas:
+an XML comment can't contain `--` (the template's comments avoid it, and `plistlib` is a quick check);
+macOS has bash 3.2, so no `${x,,}` or `mapfile`; a launchd job gets 256 open files unless
+`SoftResourceLimits` says more; `publish.sh`'s `copy_extras` keeps `.sh` files executable.
+
 **Tests must stay offline** — no public DHT, real tracker or real router. Use
 `new P2PShareService(settings, enableNetwork: false)`, give `DhtCrawler` an empty bootstrap list,
 bind port 0, and use the loopback fakes (`FakeTrackers.cs`, the fake NAT device in
@@ -514,8 +528,8 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
   over loopback, indexed real torrents and finished a real download started through the API (see
   "Tested on a real network"); the tests cover the API and the client end to end. Not
-  done: running as a real systemd or Windows service (the unit in `deploy/` and the `New-Service`
-  commands in the README are untested), https with a certificate, a window on another machine, and
+  done: running as a real systemd, Windows or launchd service (the unit and the launchd job template
+  in `deploy/` and the `New-Service` commands in the README are untested), https with a certificate, a window on another machine, and
   looking at the window while connected to a service. A force-killed service leaves its UPnP mapping
   until the lease lapses (a graceful stop removes it) and a stale `service.json`, which `FindLocal`
   ignores because it checks the process is alive.
