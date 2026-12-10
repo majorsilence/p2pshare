@@ -165,28 +165,40 @@ internal sealed class FakeHttpTracker : IAsyncDisposable
             while (!_cts.IsCancellationRequested)
             {
                 using var client = await _listener.AcceptTcpClientAsync(_cts.Token);
-                var stream = client.GetStream();
-                var buffer = new byte[16 * 1024];
-                int read = 0;
-                while (!Encoding.ASCII.GetString(buffer, 0, read).Contains("\r\n\r\n"))
+                try
                 {
-                    int n = await stream.ReadAsync(buffer.AsMemory(read), _cts.Token);
-                    if (n == 0) break;
-                    read += n;
+                    await ServeAsync(client.GetStream());
                 }
-
-                var target = Encoding.ASCII.GetString(buffer, 0, read).Split(' ')[1];
-                Requests.Enqueue(target);
-
-                var body = Respond(target).Encode();
-                var head = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(head, _cts.Token);
-                await stream.WriteAsync(body, _cts.Token);
+                catch (IOException) { } // broken off by the other end: wait for the next
             }
         }
         catch (OperationCanceledException) { }
         catch (SocketException) { }
         catch (ObjectDisposedException) { }
+    }
+
+    private async Task ServeAsync(NetworkStream stream)
+    {
+        var buffer = new byte[16 * 1024];
+        int read = 0;
+        while (!Encoding.ASCII.GetString(buffer, 0, read).Contains("\r\n\r\n"))
+        {
+            int n = await stream.ReadAsync(buffer.AsMemory(read), _cts.Token);
+            if (n == 0) break;
+            read += n;
+        }
+
+        // Something else on this machine can connect and send nothing, or no request at all. Letting that
+        // end the loop failed a test run when the tracker was disposed.
+        var request = Encoding.ASCII.GetString(buffer, 0, read).Split(' ');
+        if (request.Length < 2 || request[0] != "GET") return;
+        var target = request[1];
+        Requests.Enqueue(target);
+
+        var body = Respond(target).Encode();
+        var head = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(head, _cts.Token);
+        await stream.WriteAsync(body, _cts.Token);
     }
 
     private BEncodedDictionary Respond(string target)
