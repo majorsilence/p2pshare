@@ -179,8 +179,30 @@ public class ServiceTests
 
         var resumeFile = Assert.Single(Directory.GetFiles(dir.Path, "*.fresume", SearchOption.AllDirectories));
         var share = OperatingSystem.IsWindows() ? FileShare.Read : FileShare.None;
-        var holder = new FileStream(resumeFile, FileMode.Open, FileAccess.Read, share);
+        var holder = await OpenWhenFreeAsync(resumeFile, share);
         return (holder, resumeFile, service.Engine.GetSnapshots().Single().InfoHashHex);
+    }
+
+    /// <summary>
+    /// A share can be Seeding while one of MonoTorrent's saves still has its resume file open, and then it
+    /// is this open that gets refused (a release run failed on it, on Linux). So try until the save is done.
+    /// </summary>
+    private static async Task<FileStream> OpenWhenFreeAsync(string path, FileShare share)
+    {
+        FileStream? holder = null;
+        Assert.True(await Net.WaitUntilAsync(() =>
+        {
+            try
+            {
+                holder = new FileStream(path, FileMode.Open, FileAccess.Read, share);
+                return true;
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+        }, TimeSpan.FromSeconds(10)), $"{path} never came free");
+        return holder!;
     }
 
     [Fact]
