@@ -116,7 +116,8 @@ sudo p2pshare-service --add-user alice                     # a login for the web
 From the zip instead (no package), the steps are at the top of `deploy/p2pshare.service`.
 
 **Upgrade:** install the newer package; it stops the service first and starts it again afterwards (unless
-you had disabled it). **Uninstall:** `sudo apt remove p2pshare-service` (or `dnf remove`). The `p2pshare`
+you had disabled it). Browsers stay signed in, and shares and downloads resume without being read again
+(a share whose files changed while the service was down is read again). **Uninstall:** `sudo apt remove p2pshare-service` (or `dnf remove`). The `p2pshare`
 user and `/var/lib/p2pshare` stay, even on purge, because downloads live there:
 `sudo rm -rf /var/lib/p2pshare && sudo userdel p2pshare` removes them too.
 
@@ -203,7 +204,9 @@ one), then open `http://127.0.0.1:6980`:
 | macOS service | `~/Library/Application\ Support/P2PShare/service/P2PShare.Service --add-user alice` |
 
 It asks for the password twice (at least 10 characters). The command works while the service runs.
-`--no-web` turns the web side off.
+`--set-password NAME` and `--remove-user NAME` end that user's browser sessions; a signed-in user can
+also change their own password from the page, with **File > Change password**, which signs their other
+browsers out. `--no-web` turns the web side off.
 
 ## Reaching it from another machine
 
@@ -247,6 +250,12 @@ Honest status, so you know what to watch for:
   answering, restarted by an upgrade, stopped by removal), Windows Server (the installer with the service
   option, then uninstalled) and Windows 11 on arm64, and macOS on arm64 (the disk image is checked and
   its window opens). The service's web page is checked inside the Linux packages.
+- **The Linux service used from a browser** was run end to end in a Debian 13 container with systemd
+  (December 2026), with outbound traffic blocked: the `.deb`, a login, Caddy with its own internal
+  certificate in front, sign-in at phone and desktop sizes (Edge, over https), a share and a download
+  from a second instance, then a restart and an upgrade to a newer package. The browsers stayed signed
+  in and neither the share nor the download was read again. A changed password signed the other
+  browsers out, also after a further restart.
 - **Not yet done on someone's own machine:** the systemd unit and the Windows service on a normal
   installation, the macOS window beyond that start-up check, and any https setup with a certificate a
   browser trusts (the reverse-proxy setup was tried with a self-signed one).

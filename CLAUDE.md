@@ -406,9 +406,16 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   preset, define `window.devicePixelRatio` as 1 with `Object.defineProperty`, then
   `document.open(); document.write(await (await fetch('/')).text()); document.close()` (an inline
   `<script>` in the page is blocked by its Content-Security-Policy, so it has to be set first).
+  Playwright's `device_scale_factor` does the same. With a real forced scale factor
+  (`--force-device-scale-factor=2` or `3`, `no_viewport`) the canvas is 2x/3x and the layout is right, so
+  high-density phones are not affected.
 - Fonts and glyphs in the browser: the framework's built-in fonts have no CJK, so a Chinese or Japanese
   torrent name draws as boxes (not the theme's doing); a font looked up by name that the browser lacks, a
   family list or a bold face, answers with its monospace default (see "The window's look").
+- Up to 26.11.20 a browser also draws a box for characters the UI font lacks although a bundled font
+  has them (a password box's U+25CF, arrows): character fallback only asks the platform, which has one
+  face. Fixed upstream in Majorsilence.Forms [#771](https://github.com/majorsilence/Majorsilence.Forms/pull/771); a release carrying it needs no change here. Checked
+  by building the web bundle against packages packed locally from that branch: dots and arrows draw.
 - Driving the page from the Browser pane: the `type` action doesn't reach a text box (the inserted-text
   gap above); the `key` action with space-separated keys does, and `ctrl+a` then keys replaces the text.
   The colour scheme (`resize_window` `colorScheme`) is followed live, with no reload.
@@ -555,6 +562,8 @@ reachable from outside):
 
 Not yet confirmed — try these when you can:
 
+- The Linux service on a real server with a real phone (see the next section for the container run).
+
 - Pause, resume and restart of a download against real peers (only tested on loopback between two
   offline services, `TransferTests.cs`), and a download that is much slower or has few peers than the
   two above.
@@ -566,6 +575,30 @@ Not yet confirmed — try these when you can:
 - The desktop window on Linux or macOS against real traffic.
 
 Port and bandwidth settings only apply at the next start (by design, and the Settings tab says so).
+
+## Tested as a Linux server (Docker, offline)
+
+11 December 2026, from this repository's own scripts (`publish.sh`, `build-packages.sh`, nfpm), two
+packages with rising versions. A Debian 13 container running systemd (`--privileged --cgroupns=host`),
+outbound traffic dropped with iptables except loopback and replies, so nothing reached the public
+network (the DHT bootstraps just failed). `apt-get install` of the `.deb`, `p2pshare-service
+--add-user`, Caddy (`local_certs`) sharing the container's network. Two instances found each other
+through a small BEP 15 tracker on 127.0.0.1: the packaged service shared 200 MB and downloaded 100 MB
+from the second one, byte for byte.
+
+- Edge (Playwright) signed in over https at 375 and 1280 px: cookie `HttpOnly`, `Secure`,
+  `SameSite=Strict`; `web-sessions.json` owner-only and without the cookie's value. Both browsers were
+  still signed in after `systemctl restart` and after upgrading the package.
+- Neither transfer was re-read: after each restart or upgrade the new process had read about 520 KB
+  (`rchar` in `/proc/PID/io`) and logged "Resumed seeding". The control, `touch` on one shared file,
+  read 200 MB and said so. That is the cheap way to check for re-hashing.
+- In the built-in browser pane (http on `localhost`, since it refuses a self-signed certificate), at
+  375 px and 1024 px: sign-in, File > Change password (wrong current password refused with the reason;
+  the change signed the two Edge browsers out, which stayed out after a restart, while this one stayed
+  in), File > Sign out, sign-in with the new password. Neither typed password appeared in the DOM or
+  accessibility mirror.
+- Not covered: a certificate a browser trusts, a real phone, a real server, the DHT node cache
+  against real nodes (there were none), `.rpm` systems.
 
 ## Known gaps / not yet built
 
@@ -617,14 +650,15 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   certificate in Edge, Firefox 159 and Playwright's WebKit build on Windows (see "Browser
   (WebAssembly)"). Not checked: a real phone, real Safari (Playwright's WebKit is not Safari), other
   operating systems, a certificate a browser trusts, the service's own https, and a proxy on another
-  machine (`--trusted-proxy`). About 8 MB to load (brotli). Sessions don't survive a restart, there are no
-  roles or password change in the page, and some characters (the arrows the window used) have no glyph
-  in the browser's built-in fonts.
+  machine (`--trusted-proxy`). About 8 MB to load (brotli). There are no roles, and until a
+  Majorsilence.Forms release with #771 (above) the password boxes show empty squares (nothing is
+  readable) and arrows have no glyph.
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
   over loopback, indexed real torrents and finished a real download started through the API (see
   "Tested on a real network"); the tests cover the API and the client end to end. Not
-  done: running as a real systemd, Windows or launchd service (the unit and the launchd job template
-  in `deploy/` and the `New-Service` commands in the README are untested), https with a certificate, a window on another machine, and
+  done: the systemd unit has run only in a container (see "Tested as a Linux server"), never on a real
+  machine; the Windows and launchd services (the job template in `deploy/`, the `New-Service` commands
+  in the README) are untested; https with a certificate a browser trusts, a window on another machine, and
   looking at the window while connected to a service. A force-killed service leaves its UPnP mapping
   until the lease lapses (a graceful stop removes it) and a stale `service.json`, which `FindLocal`
   ignores because it checks the process is alive.

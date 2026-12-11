@@ -559,11 +559,14 @@ goes to `artifacts/dist`.
   everything on a canvas (so find-in-page and text selection work only through the accessibility
   mirror), and some characters its built-in fonts lack show as boxes. With Majorsilence.Forms 26.11.20
   the mouse wheel doesn't scroll in the browser (touch and the scroll bars do), and text from an emoji
-  picker or dictation doesn't arrive. Both are fixed in the framework and need its next release.
+  picker or dictation doesn't arrive. Both are fixed in the framework and need its next release. The
+  **Change password** boxes show empty squares instead of dots (nothing is readable); the fix is
+  proposed upstream.
 - **The web page's Content-Security-Policy allows `data:` scripts**, because the UI toolkit loads its
   own two browser scripts that way.
-- **Headless mode is new.** It has been run from a console on Windows and tested over loopback, but
-  not as a systemd, Windows or macOS launchd service, not over https with a certificate, not with a window on another
+- **Headless mode is new.** It has been run from a console on Windows, tested over loopback, and run
+  as a systemd service in a Debian container behind Caddy; not on a real server, not as a Windows or
+  macOS launchd service, not with a certificate a browser trusts, not with a window on another
   machine, and the window has not been looked at while connected to one. The window and scripts share
   one token; only browsers have users, and every user has full control (there are no roles). The
   window and the web page poll once a second rather than being pushed changes.
