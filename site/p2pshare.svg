@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- P2PShare: a search lens over three connected peers. Source for every icon in assets/;
+       regenerate the others with assets/make-icons.sh. -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34c77b"/>
+      <stop offset="1" stop-color="#0b6b42"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#background)"/>
+  <g stroke="#ffffff" stroke-width="9" stroke-linecap="round">
+    <line x1="108" y1="78" x2="80" y2="128"/>
+    <line x1="108" y1="78" x2="136" y2="128"/>
+    <line x1="80" y1="128" x2="136" y2="128"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="108" cy="78" r="14"/>
+    <circle cx="80" cy="128" r="14"/>
+    <circle cx="136" cy="128" r="14"/>
+  </g>
+  <circle cx="108" cy="110" r="68" fill="none" stroke="#ffffff" stroke-width="17"/>
+  <line x1="158" y1="160" x2="204" y2="206" stroke="#ffffff" stroke-width="28" stroke-linecap="round"/>
+</svg>

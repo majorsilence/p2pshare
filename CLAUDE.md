@@ -72,6 +72,11 @@ regenerates the PNG, `.ico` and `.icns` files from it, which are committed becau
 build embeds the `.ico`. Licensing: MIT OR Apache-2.0 OR BSD-3-Clause (`LICENSE`, `LICENSE-*`),
 copyright "The P2PShare contributors"; the packages carry the license files.
 
+**Project page**: `site/` (plain HTML and CSS, no build) is published to GitHub Pages by
+`.github/workflows/pages.yml` on a push to main that touches it; the repository's Pages source has to
+be "GitHub Actions". It is about legal uses (Linux ISOs, Creative Commons, public domain): link only
+to official torrent pages, and keep its claims to what is under "Tested on a real network".
+
 **Install docs**: `DEPLOYING.md` is the page for installing and running on each platform (window or
 headless); keep it in step when a package, a path or a port changes. The macOS service is not a package:
 the osx zip's `service/` folder carries `install-service.sh`, `uninstall-service.sh` and the launchd job
