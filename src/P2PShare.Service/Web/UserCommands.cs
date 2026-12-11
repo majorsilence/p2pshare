@@ -54,7 +54,7 @@ internal static class UserCommands
                     else users.SetPassword(normalized, password);
                     output.WriteLine(command.Verb == UserCommand.Add
                         ? $"Added {normalized}. They can sign in at /login on the service's address."
-                        : $"Changed the password of {normalized}.");
+                        : $"Changed the password of {normalized}. Browsers signed in as {normalized} will have to sign in again.");
                     return 0;
 
                 default:

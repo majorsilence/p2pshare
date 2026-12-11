@@ -15,6 +15,7 @@ public sealed partial class MainForm : Form
 
     private readonly IShareClient _client;
     private readonly Func<Task>? _signOut;
+    private readonly Func<string, string, Task>? _changePassword;
     private readonly Panel _statusBar;
     private readonly Label _statusLabel;
     private readonly Label _indexLabel;
@@ -25,10 +26,12 @@ public sealed partial class MainForm : Form
     private string _connectionText = "";
 
     /// <param name="signOut">Ends a browser's session; null for a window, which has none.</param>
-    public MainForm(IShareClient client, Func<Task>? signOut = null)
+    /// <param name="changePassword">Changes a browser user's password (current, new); null for a window, which has no user.</param>
+    public MainForm(IShareClient client, Func<Task>? signOut = null, Func<string, string, Task>? changePassword = null)
     {
         _client = client;
         _signOut = signOut;
+        _changePassword = changePassword;
         var ui = client.Ui;
         AppTheme.Apply(ui.ColorScheme); // before the first control, so none is made with the built-in look
 
@@ -102,7 +105,9 @@ public sealed partial class MainForm : Form
         var menu = new MenuStrip();
 
         var file = new ToolStripMenuItem("&File");
-        // A browser tab is closed by the browser; what a page offers is signing out.
+        // A browser tab is closed by the browser; what a page offers is its user's password and signing out.
+        if (_changePassword is not null)
+            file.DropDownItems.Add(new ToolStripMenuItem("Change &password...", null, async (_, _) => await ChangePasswordAsync(_changePassword)));
         if (_signOut is not null) file.DropDownItems.Add(new ToolStripMenuItem("&Sign out", null, async (_, _) => await _signOut()));
         else file.DropDownItems.Add(new ToolStripMenuItem("E&xit", null, (_, _) => Close()));
 
@@ -148,6 +153,14 @@ public sealed partial class MainForm : Form
 
         if (!Shell.OpenFolder(_client.Settings.DownloadsDirectory))
             await Ask.MessageAsync(_tabs, _client.Settings.DownloadsDirectory, "Downloads Folder");
+    }
+
+    private async Task ChangePasswordAsync(Func<string, string, Task> change)
+    {
+        using var dialog = new PasswordDialog(change, Ask.Fitting(_tabs, 420, PasswordDialog.PreferredHeight));
+        if (await Ask.DialogAsync(_tabs, dialog) != DialogResult.OK) return;
+        await Ask.MessageAsync(
+            _tabs, "Your password has been changed. Any other browser signed in as you has been signed out.", "Change password");
     }
 
     private Task ShowAboutAsync() =>

@@ -129,6 +129,15 @@ Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders ev
     (BEP 9) for hashes the crawler found, using peers from MonoTorrent's *own* DHT and optionally
     some trackers; real downloads; creating and seeding torrents from local files.
     `Engine/DownloadSource.cs` parses magnet / info-hash / `.torrent` input.
+  - `Engine/ShareCache.cs` — one JSON per share in `torrents/shares/` (named by a hash of its path): the
+    `.torrent` and every file's size and last-write time. At start `ShareWithCacheAsync` reuses it only
+    when the stamps are identical (no file new, missing or changed) and the torrent still matches them;
+    MonoTorrent's fast-resume then seeds without a hash check. Otherwise the share is built again, the
+    entry replaced and the old hash's fast-resume deleted. Trackers are applied afresh each time. The
+    torrent creator reads through the engine's `Factories`, so a test's piece writer sees it too.
+  - `Engine/DhtNodeCache.cs` — `cache/dht-nodes.dat`: the DHT nodes MonoTorrent's DHT knows, saved every
+    15 minutes and first thing at shutdown, handed back with `Add` at the next start (see MonoTorrent
+    below for why its own cache never worked).
   - `Engine/PeerHints.cs` — senders of token-checked `announce_peer`s, per torrent (8 newest, 30
     minutes, 20,000 torrents). A lookup with hints lists `Net/HintTracker.cs`, a BEP 15 tracker on
     127.0.0.1, as its only tracker; its announce is answered with the hinted peers. This is the one
@@ -166,10 +175,15 @@ Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders ev
     `PruneIndexAsync` runs two minutes after start and every ten minutes, and on "Prune now";
     pruned hashes go in `_pruned` for a week so they are not looked up again at once.
 - `src/P2PShare.Service/` — the headless host (ASP.NET Core, `UseSystemd`, `UseWindowsService`).
-  `Web/` is the browser side: `UserStore` (`users.json`, PBKDF2-SHA256 600k), `SessionStore` (hashed
-  tokens in memory, 12 h idle / 7 days), `LoginThrottle` (5 per name, 20 per address / 15 min),
-  `WebAccess` (`/auth/*`, the embedded sign-in page, and the files of the `web` folder for signed-in
-  browsers), `UserCommands` (`--add-user` and friends). `--no-web` turns it all off.
+  `Web/` is the browser side: `UserStore` (`users.json`, PBKDF2-SHA256 600k), `SessionStore` (SHA-256
+  of each token, user, stamp and times in `web-sessions.json`, written atomically and owner-only,
+  12 h idle / 7 days; last-seen is written at most every 10 minutes; the CSRF secret is an HMAC of
+  the token, never stored), `LoginThrottle` (5 per name, 20 per address / 15 min), `WebAccess`
+  (`/auth/*` including `/auth/password`, the embedded sign-in page, and the files of the `web` folder
+  for signed-in browsers), `UserCommands` (`--add-user` and friends). A session carries its user's
+  *stamp* (a hash of the stored password hash, `UserStore.Stamp`); any password change or removal
+  changes it, so `--set-password`/`--remove-user` from another process end sessions even while the
+  service is stopped. A password change from the page restamps its own session and revokes the rest. `--no-web` turns it all off.
   `ServiceApi.cs` maps the endpoints behind the credential check, `ServiceHost.Build` makes the web app
   (tests use it with their own service), `ServiceOptions` parses `--urls` and refuses plain http on a
   non-loopback address, `Program.cs` takes the instance lock, starts the engine and writes
@@ -180,7 +194,8 @@ Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders ev
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend), also compiled into the
   browser head. `Responsive.cs` holds the breakpoints (600/840) and the toolbar and column layout each
   tab runs when its width changes. `LocalEngine.cs` holds what only the desktop build has (the
-  `P2PShareService` constructors, a blocking test helper). One file per tab in `Tabs/`, dialogs in `Dialogs/`, shared formatting, status notices and shell
+  `P2PShareService` constructors, a blocking test helper). One file per tab in `Tabs/`, dialogs in `Dialogs/` (`PasswordDialog`
+  only when `MainForm` is given a `changePassword`, which only the browser head does), shared formatting, status notices and shell
   calls in `UiHelpers.cs`. `AppIdentity.Apply` gives a top-level window the icon (embedded from
   `assets/p2pshare.ico`). The macOS menu bar says "Avalonia Application": Majorsilence.Forms starts
   Avalonia internally (`AvaloniaBootstrap` is internal) without a name, and setting
@@ -326,6 +341,14 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   `StartAsync()` switches to downloading the files as soon as the metadata arrives, and is a public
   torrent (listed, announced). Peers reach a lookup only through a tracker or the DHT, hence
   `HintTracker`.
+- **MonoTorrent 3.0.2's DHT node cache never worked here** (`AutoSaveLoadDhtCache`). It saves only
+  from `ClientEngine.StopAsync`, and only once every torrent is stopped, including the private
+  managers of metadata lookups; the app stops the public torrents and disposes the engine while
+  abandoned lookups are still winding down, and a stop after dispose throws, so nothing was ever
+  written (`DhtNodeCacheTests` shows it on a raw `ClientEngine`). And had it been written, it would
+  not have loaded: `SaveNodesAsync` returns a bencoded list but `StartAsync(bytes)` reads a flat
+  string of 26-byte nodes. So the engine's DHT is made through `Factories.WithDhtCreator`, the auto
+  cache is off, and `TorrentEngine` saves the flat form itself and passes it to `Add` before start.
 - MonoTorrent's own DHT does answer `get_peers` and store `announce_peer`s, but keeps them internal
   (`DhtEngine.Torrents`, `TokenManager`); the public `PeersFound` event is only for its own searches.
 - It won't unregister a manager that is still running, throws on adding the same torrent twice, and
@@ -579,7 +602,6 @@ Port and bandwidth settings only apply at the next start (by design, and the Set
   (48 and 64 workers, 5 December) against 1,630 and 2,160-2,194 before them. With a reachable port
   their effect is unmeasured (`LookupsWithHints` / `HintedLookupsResolved` on the service count it;
   not shown in the UI).
-- Shares are re-hashed at every start.
 - Categories are a heuristic tuned on a small sample; "Hide adult" is not a safety filter.
 - The bounded engine shutdown is tested (a stalled disk, `BoundedShutdownTests`); the abandoned-lookup
   path in `TryFetchMetadataAsync` and the 30 s host bound in `Program.cs` are not.

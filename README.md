@@ -198,6 +198,8 @@ src/
     Engine/TorrentEngine.cs   MonoTorrent wrapper: metadata fetch, download, seed, torrent creation
     Engine/DownloadSource.cs  Parses what the user typed/picked: magnet, bare info-hash, or .torrent path
     Engine/PeerHints.cs       Peers that announced a torrent, kept briefly for its lookup
+    Engine/ShareCache.cs      Each share's .torrent and file stamps, so an unchanged share seeds at once
+    Engine/DhtNodeCache.cs    The DHT nodes known at exit, handed back at the next start
     Net/HintTracker.cs        UDP tracker on 127.0.0.1 that hands those peers to a lookup
     Net/PortMapper.cs         Asks the router (UPnP / NAT-PMP) to forward the crawler's UDP port
     Net/TrackerScraper.cs     Seeder/leecher counts from UDP and HTTP tracker scrapes
@@ -220,6 +222,7 @@ src/
     Tabs/LibraryTab.cs          Folders/files you're sharing (seeding), with Stop Sharing
     Tabs/NetworkTab.cs          Crawler stats + live activity log
     Tabs/SettingsTab.cs         Download folder, bandwidth limits, ports
+    Dialogs/                    Prompts, a torrent's files, the browser's password change
 tests/
   P2PShare.Core.Tests/        Offline tests: crawler over loopback UDP, index, settings, service
   P2PShare.Desktop.Tests/     UI smoke tests on Majorsilence.Forms' offscreen (headless) backend
@@ -376,8 +379,8 @@ P2PShare.Service --set-password alice | --remove-user alice | --list-users
 ```
 
 Until there is a user, no browser can log in (the service logs a warning saying so). The command
-works while the service runs, which notices the change by itself; removing a user ends their
-sessions. A password is at least 10 characters. Piped input works for scripts
+works while the service runs, which notices the change by itself; changing a user's password or
+removing the user ends their sessions, even if the service was stopped at the time. A password is at least 10 characters. Piped input works for scripts
 (`echo "$PASSWORD" | P2PShare.Service --add-user alice`), but a password on a command line or in
 the environment is visible to other users of the machine, so there is deliberately no option for that.
 
@@ -391,18 +394,24 @@ the environment is visible to other users of the machine, so there is deliberate
   path that tries to leave the folder (`..`, encoded slashes, back slashes) is refused. The same
   folder holds `.br` and `.gz` copies that the browser is sent when it accepts them.
 - **The login** is a random 256-bit session in an `HttpOnly`, `SameSite=Strict` cookie (`Secure`
-  whenever the page isn't opened on this very machine); only a SHA-256 of it is kept, in memory. It
-  ends after 12 hours unused, 7 days after login, on logout, when the user is removed, and when the
-  service restarts. Passwords are stored as PBKDF2-HMAC-SHA256 with 600,000 rounds and a random salt
+  whenever the page isn't opened on this very machine). Only a SHA-256 of it is kept, with the user
+  name and the times, in `web-sessions.json` in the data folder (owner-only on Linux and macOS), so a
+  restart or an upgrade of the service doesn't sign anyone out. It ends after 12 hours unused, 7 days
+  after login, on logout, and when the user's password is changed or the user is removed. Passwords are stored as PBKDF2-HMAC-SHA256 with 600,000 rounds and a random salt
   each in `users.json` in the data folder (owner-only on Linux and macOS). A wrong name and a wrong
   password get the same answer and cost the same time.
 - **Guessing is slowed down:** 5 failed logins for a name, or 20 from one address (an IPv6 address
   counts as its /64), lock that name or address out for 15 minutes, even for the right password
   (answer 429 with `Retry-After`). This costs a real user a wait if someone is hammering their name; the
   service log says so ("Failed web login", "locked for a while").
+- **Changing a password from the page:** **File > Change password** asks for the current password
+  and the new one twice. A wrong current password counts towards the same lock-out as a wrong login.
+  The browser that changed it stays signed in; every other browser signed in as that user is signed
+  out. (It is `POST /auth/password` with `{"current": ..., "new": ...}`, from the page only: the
+  cookie and the CSRF header, never the token.)
 - **Forged requests:** a change made with the cookie (anything but GET) must also carry the
   `X-P2PShare-CSRF` header (a per-session secret the page gets from `POST /auth/login` and
-  `GET /auth/session`) and, if the browser sends an `Origin`, it must be the page's own address. A
+  `GET /auth/session`, derived from the session, so it is never stored) and, if the browser sends an `Origin`, it must be the page's own address. A
   request with the token needs neither, since a browser never sends that by itself.
 - **https is required** for another machine, as for the token: the service refuses plain http on a
   non-loopback address, because passwords would cross the network in clear. Two ways:
@@ -426,7 +435,7 @@ the environment is visible to other users of the machine, so there is deliberate
 
 In the browser a few things differ from the window: **Share** and the downloads folder ask for a path
 on the service's machine (as in any remote window), **Open folder** says where a folder is instead of
-opening it, and the **File** menu offers **Sign out**. Copying a magnet link needs the browser to allow
+opening it, and the **File** menu offers **Change password** and **Sign out**. Copying a magnet link needs the browser to allow
 clipboard access, which it only does over https (or on localhost). Adding a `.torrent` opens the
 browser's own file picker.
 
@@ -526,8 +535,12 @@ goes to `artifacts/dist`.
 - **An upload limit starves the peers it applies to.** In a loopback test, a seeder limited to
   200 KB/s sent bursts, the downloader then dropped the connection and came back 10-30 s later, so it
   averaged a few KB/s (on 3.0.2 and the alpha alike; the cause is inside MonoTorrent and not found).
-- **Shares are re-hashed at every start.** A resumed share rebuilds its `.torrent` from the files;
-  large libraries should reuse the cached one when sizes and timestamps still match.
+- **A share is trusted to be unchanged when its files' sizes and modification times are.** At start
+  a share whose files all have the size and last-write time they had when its `.torrent` was made
+  seeds again at once, without reading them. A file that is new, missing or different in either
+  makes the app read the whole share again. A program that rewrites a file and then puts its old
+  time back would go unnoticed, and peers would reject the pieces that changed; stop sharing and
+  share it again to rebuild it.
 - **Search covers torrent names only**, not the file names inside a torrent.
 - **Popularity needs a reachable crawler port.** Sampling finds torrents with no open port, but the
   "Seen" counts come from queries other nodes send the crawler, and those only arrive if its UDP
@@ -553,8 +566,7 @@ goes to `artifacts/dist`.
   not as a systemd, Windows or macOS launchd service, not over https with a certificate, not with a window on another
   machine, and the window has not been looked at while connected to one. The window and scripts share
   one token; only browsers have users, and every user has full control (there are no roles). The
-  window and the web page poll once a second rather than being pushed changes. Sessions are kept in
-  memory, so a restart signs everyone out, and a password is changed on the server, not in the page.
+  window and the web page poll once a second rather than being pushed changes.
 
 ## Other platforms ("progressive desktop/mobile")
 

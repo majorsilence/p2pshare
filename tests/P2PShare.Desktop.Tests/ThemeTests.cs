@@ -226,6 +226,7 @@ public class ThemeTests : IDisposable
             new MainForm(service),
             new FilesDialog(result, new[] { new IndexedFile("a.bin", 1L) }),
             new PromptDialog("Title", "Prompt", "value"),
+            new PasswordDialog((_, _) => Task.CompletedTask, new System.Drawing.Size(420, PasswordDialog.PreferredHeight)),
             new StartupProblemForm("Something went wrong."),
         };
     }

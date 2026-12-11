@@ -82,6 +82,25 @@ internal sealed class UserStore
         }
     }
 
+    /// <summary>
+    /// Changes whenever the user's password does (each hash has its own salt, so even setting the same
+    /// password again changes it), and is null once the user is gone. A session records it at sign-in
+    /// and ends when it no longer matches, which is how <c>--set-password</c> and <c>--remove-user</c>,
+    /// run beside the service, reach sessions it has kept since before a restart. Derived from the
+    /// stored hash and safe to keep next to the sessions: it says nothing about the password.
+    /// </summary>
+    public string? Stamp(string name)
+    {
+        string hash;
+        lock (_lock)
+        {
+            Refresh();
+            if (!_users.TryGetValue(Normalize(name), out var record)) return null;
+            hash = record.Hash;
+        }
+        return Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("p2pshare-session-stamp\n" + hash)));
+    }
+
     /// <exception cref="ArgumentException">The name or password can't be used, or the name is taken; the message is for the person typing.</exception>
     public void Add(string name, string password)
     {

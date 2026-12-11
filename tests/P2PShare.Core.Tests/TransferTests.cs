@@ -274,8 +274,14 @@ public class BoundedShutdownTests
     {
         using var dir = new TempDir();
         var file = Loopback.WriteFile(dir.File("stuck.bin"), 100_000, seed: 5);
-        StallingDisk? disk = null;
-        var factories = Factories.Default.WithPieceWriterCreator(max => disk = new StallingDisk(new DiskWriter(max)));
+        // The engine and the torrent creator each get a disk from the factories: stall them all.
+        var disks = new System.Collections.Concurrent.ConcurrentBag<StallingDisk>();
+        var factories = Factories.Default.WithPieceWriterCreator(max =>
+        {
+            var disk = new StallingDisk(new DiskWriter(max));
+            disks.Add(disk);
+            return disk;
+        });
         var engine = new TorrentEngine(
             new EngineOptions(dir.File("downloads"), dir.File("cache"), Net.FreeTcpPort(), 0, 0, 0, EnableNetworkDiscovery: false),
             factories, shutdownGrace: TimeSpan.FromSeconds(1));
@@ -286,16 +292,16 @@ public class BoundedShutdownTests
                 () => engine.GetSnapshots().Single().State == TorrentState.Seeding, TimeSpan.FromSeconds(30)));
 
             // From here on MonoTorrent can't close the file, so stopping the torrent never finishes.
-            disk!.StallFromNowOn();
+            foreach (var disk in disks) disk.StallFromNowOn();
             var clock = Stopwatch.StartNew();
             await engine.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
 
-            Assert.True(disk.Stalls > 0, "shutdown never touched the disk, so this proves nothing");
+            Assert.True(disks.Sum(d => d.Stalls) > 0, "shutdown never touched the disk, so this proves nothing");
             Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(5)); // two 1 s limits, and slack
         }
         finally
         {
-            disk?.Release(); // let MonoTorrent's abandoned stop run to its end
+            foreach (var disk in disks) disk.Release(); // let MonoTorrent's abandoned stop run to its end
         }
     }
 }

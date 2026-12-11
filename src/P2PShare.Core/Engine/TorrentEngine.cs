@@ -2,6 +2,7 @@ using System.Net;
 using MonoTorrent;
 using MonoTorrent.BEncoding;
 using MonoTorrent.Client;
+using MonoTorrent.Dht;
 using P2PShare.Core.Net;
 using P2PShare.Core.Search;
 
@@ -38,14 +39,17 @@ public sealed class TorrentEngine : IAsyncDisposable
 
     /// <summary>
     /// For tests: <paramref name="factories"/> replaces MonoTorrent's parts (a disk that never
-    /// answers, say), and <paramref name="shutdownGrace"/> is how long <see cref="DisposeAsync"/>
-    /// waits on each of its two steps.
+    /// answers, say), <paramref name="shutdownGrace"/> is how long <see cref="DisposeAsync"/>
+    /// waits on each of its two steps, and <paramref name="dhtEndPoint"/> turns MonoTorrent's DHT on
+    /// with network discovery off (with a DHT from <paramref name="factories"/> that sends nothing).
     /// </summary>
-    internal TorrentEngine(EngineOptions options, Factories? factories, TimeSpan? shutdownGrace)
+    internal TorrentEngine(EngineOptions options, Factories? factories, TimeSpan? shutdownGrace, IPEndPoint? dhtEndPoint = null)
     {
         _shutdownGrace = shutdownGrace ?? DefaultShutdownGrace;
         Directory.CreateDirectory(options.DownloadsDirectory);
         Directory.CreateDirectory(options.CacheDirectory);
+        DhtNodeCachePath = Path.Combine(options.CacheDirectory, DhtNodeCache.FileName);
+        dhtEndPoint ??= options.EnableNetworkDiscovery ? new IPEndPoint(IPAddress.Any, options.DhtPort) : null;
 
         var settings = new EngineSettingsBuilder
         {
@@ -54,10 +58,11 @@ public sealed class TorrentEngine : IAsyncDisposable
             {
                 ["ipv4"] = new IPEndPoint(IPAddress.Any, options.ListenPort),
             },
-            DhtEndPoint = options.EnableNetworkDiscovery ? new IPEndPoint(IPAddress.Any, options.DhtPort) : null,
+            DhtEndPoint = dhtEndPoint,
             AllowPortForwarding = options.EnableNetworkDiscovery,
             AllowLocalPeerDiscovery = options.EnableNetworkDiscovery,
-            AutoSaveLoadDhtCache = true,
+            // Saved and loaded here instead (see DhtNodeCache for why MonoTorrent's own never worked).
+            AutoSaveLoadDhtCache = false,
             AutoSaveLoadFastResume = true,
             AutoSaveLoadMagnetLinkMetadata = true,
             // Search lookups run many torrents at once, each trying to reach peers; the defaults (8
@@ -68,8 +73,74 @@ public sealed class TorrentEngine : IAsyncDisposable
             MaximumUploadRate = options.MaximumUploadRateBytesPerSecond,
         }.ToSettings();
 
-        _engine = factories is null ? new ClientEngine(settings) : new ClientEngine(settings, factories);
+        // The engine's DHT, kept hold of: MonoTorrent's public IDht can't save its nodes.
+        var given = factories ?? Factories.Default;
+        _factories = given;
+        _engine = new ClientEngine(settings, given.WithDhtCreator(() => _dht = given.CreateDht()));
         DownloadsDirectory = options.DownloadsDirectory;
+
+        if (dhtEndPoint is not null && _dht is not null)
+        {
+            // Nodes known last time, used when the DHT starts (with the first torrent or lookup) in place
+            // of the public routers; the routers are still asked if too few of them answer.
+            if (DhtNodeCache.Read(DhtNodeCachePath) is { } known)
+            {
+                _dht.Add(new[] { (ReadOnlyMemory<byte>)known });
+                LoadedDhtNodes = known.Length / DhtNodeCache.CompactNodeLength;
+            }
+            _ = SaveDhtNodesPeriodicallyAsync();
+        }
+    }
+
+    /// <summary>Where the DHT's nodes are kept between runs.</summary>
+    internal string DhtNodeCachePath { get; }
+
+    /// <summary>How many nodes from the last run were handed to the DHT at start.</summary>
+    internal int LoadedDhtNodes { get; }
+
+    /// <summary>How often the DHT's nodes are saved while running, so a crash or a kill loses little.</summary>
+    internal static readonly TimeSpan DhtSaveInterval = TimeSpan.FromMinutes(15);
+
+    private IDhtEngine? _dht;
+    private readonly Factories _factories;
+
+    private async Task SaveDhtNodesPeriodicallyAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(DhtSaveInterval, _lifetime.Token).ConfigureAwait(false);
+                await SaveDhtNodesAsync().ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Writes the nodes the DHT knows now to <see cref="DhtNodeCachePath"/>. Nothing is written when it
+    /// knows none (offline, or not started yet), so the last good list is kept.
+    /// </summary>
+    /// <returns>The number of nodes saved.</returns>
+    internal async Task<int> SaveDhtNodesAsync()
+    {
+        var dht = _dht;
+        if (dht is null || dht.Disposed) return 0;
+        try
+        {
+            // Bounded: it runs on the DHT's own thread, which can be busy (see the DHT spin in CLAUDE.md).
+            var saved = await dht.SaveNodesAsync().WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            var nodes = DhtNodeCache.FromSaved(saved.Span);
+            if (nodes.Length == 0) return 0;
+            DhtNodeCache.Write(DhtNodeCachePath, nodes);
+            return nodes.Length / DhtNodeCache.CompactNodeLength;
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            return 0;
+        }
     }
 
     public string DownloadsDirectory { get; }
@@ -216,21 +287,56 @@ public sealed class TorrentEngine : IAsyncDisposable
     }
 
     /// <summary>Creates a .torrent from an existing local file or folder and starts seeding it.</summary>
+    /// <param name="shareCacheDirectory">
+    /// Where each share's .torrent is kept between runs (<see cref="ShareCache"/>), so a share whose files
+    /// haven't changed is seeded again without reading them; null builds the torrent every time.
+    /// </param>
     public async Task<TransferSnapshot> ShareAsync(
-        string sourcePath, string torrentOutputDirectory, IReadOnlyList<string>? trackers = null)
+        string sourcePath, string torrentOutputDirectory, IReadOnlyList<string>? trackers = null, string? shareCacheDirectory = null) =>
+        (await ShareWithCacheAsync(sourcePath, torrentOutputDirectory, trackers, shareCacheDirectory).ConfigureAwait(false)).Snapshot;
+
+    /// <summary>Times a share's torrent was built by reading its files, for tests and the log.</summary>
+    internal int SharesBuilt => Volatile.Read(ref _sharesBuilt);
+
+    private int _sharesBuilt;
+
+    /// <summary>As <see cref="ShareAsync"/>, and whether the torrent kept from last time was used.</summary>
+    internal async Task<(TransferSnapshot Snapshot, bool Reused)> ShareWithCacheAsync(
+        string sourcePath, string torrentOutputDirectory, IReadOnlyList<string>? trackers, string? shareCacheDirectory)
     {
         var fileSource = new TorrentFileSource(sourcePath);
-        var creator = new TorrentCreator(TorrentType.V1Only) { StoreMD5 = false, StoreSHA1 = true };
-        var dictionary = await creator.CreateAsync(fileSource).ConfigureAwait(false);
+        var files = fileSource.Files.ToList();
+        var cache = shareCacheDirectory is null ? null : new ShareCache(shareCacheDirectory);
+        var stamps = ShareCache.Stamp(files);
+
+        var dictionary = cache?.TryGet(sourcePath, fileSource.TorrentName, stamps);
+        var reused = dictionary is not null;
+        if (dictionary is null)
+        {
+            var creator = new TorrentCreator(TorrentType.V1Only, _factories) { StoreMD5 = false, StoreSHA1 = true };
+            dictionary = await creator.CreateAsync(fileSource).ConfigureAwait(false);
+            Interlocked.Increment(ref _sharesBuilt);
+
+            // Kept only if nothing changed while the files were being read; otherwise the next start
+            // builds it again.
+            if (cache is not null && ShareCache.Stamp(files).SequenceEqual(stamps))
+            {
+                var built = Torrent.Load(dictionary).InfoHashes.V1OrV2.ToHex();
+                if (cache.Save(sourcePath, built, stamps, dictionary) is { } replaced) await ForgetResumeDataAsync(replaced).ConfigureAwait(false);
+            }
+        }
 
         // Embedded in the .torrent so that anyone who gets the file can find us through the
-        // trackers as well as the DHT. The info-hash does not depend on them.
+        // trackers as well as the DHT. The info-hash does not depend on them, so a kept torrent is
+        // given the list as it is now.
+        dictionary.Remove("announce");
+        dictionary.Remove("announce-list");
         ApplyTrackers(dictionary, trackers);
         var torrent = Torrent.Load(dictionary);
 
         // Sharing the same thing twice would make the engine throw a duplicate-torrent error.
         var existing = Find(torrent.InfoHashes.V1OrV2.ToHex());
-        if (existing is not null) return ToSnapshot(existing);
+        if (existing is not null) return (ToSnapshot(existing), reused);
 
         Directory.CreateDirectory(torrentOutputDirectory);
         var torrentPath = Path.Combine(torrentOutputDirectory, $"{torrent.Name}.torrent");
@@ -240,7 +346,21 @@ public sealed class TorrentEngine : IAsyncDisposable
         var manager = await _engine.AddAsync(torrent, containingDirectory).ConfigureAwait(false);
         lock (_seedOnlyInfoHashes) _seedOnlyInfoHashes.Add(manager.InfoHashes.V1OrV2.ToHex());
         await StartManagerAsync(manager).ConfigureAwait(false);
-        return ToSnapshot(manager);
+        return (ToSnapshot(manager), reused);
+    }
+
+    /// <summary>Deletes the resume data of a share whose files changed: its old torrent won't be seeded again.</summary>
+    internal async Task ForgetResumeDataAsync(string infoHashHex)
+    {
+        if (Find(infoHashHex) is not null) return;
+        try
+        {
+            var hashes = InfoHashes.FromV1(InfoHash.FromHex(infoHashHex));
+            await DeleteCacheFileAsync(_engine.Settings.GetFastResumePath(hashes)).ConfigureAwait(false);
+        }
+        catch (ArgumentException)
+        {
+        }
     }
 
     /// <summary>The announce URLs a transfer will use, for tests and diagnostics.</summary>
@@ -467,7 +587,11 @@ public sealed class TorrentEngine : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _lifetime.Cancel(); // no more restarts of torrents that were stuck while starting
+        _lifetime.Cancel(); // no more restarts of torrents that were stuck while starting, nor periodic saves
+
+        // While the DHT is still running and knows the most: stopping and disposing the engine below can
+        // run out of time.
+        await SaveDhtNodesAsync().ConfigureAwait(false);
 
         // MonoTorrent can throw from StopAllAsync (e.g. ObjectDisposedException) when a torrent is
         // still starting or hashing - such as a share resumed at launch when the user closes the

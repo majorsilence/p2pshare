@@ -25,6 +25,9 @@ internal sealed class WebAccessOptions
 
     public SessionStore? Sessions { get; init; }
 
+    /// <summary>Where sessions are kept between runs, when <see cref="Sessions"/> isn't given; null keeps them in memory only.</summary>
+    public string? SessionFile { get; init; }
+
     public LoginThrottle? Throttle { get; init; }
 }
 
@@ -80,13 +83,18 @@ internal sealed class WebAccess
     private readonly WebAccessOptions _options;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _hashing = new(Math.Max(2, Environment.ProcessorCount / 2));
+
+    // Held while a password changes from the page, and by a request whose session's stamp no longer
+    // matches, so the browser that made the change isn't caught between the new password and its new stamp.
+    private readonly object _credentialChange = new();
     private PhysicalFileProvider? _files;
 
     public WebAccess(WebAccessOptions options, ILogger logger)
     {
         _options = options;
         _logger = logger;
-        Sessions = options.Sessions ?? new SessionStore(options.Clock);
+        Sessions = options.Sessions ?? new SessionStore(
+            options.Clock, file: options.SessionFile, log: message => logger.LogWarning("{Message}", message));
         Throttle = options.Throttle ?? new LoginThrottle(options.Clock);
     }
 
@@ -152,13 +160,17 @@ internal sealed class WebAccess
         var session = Sessions.Validate(token);
         if (session is null) return null;
 
-        // Removing a user ends what they have open.
-        if (!Users.Exists(session.User))
+        // Removing a user, or giving them a new password (from the page, or with --set-password beside the
+        // running service), ends what they have open: the stamp the session was made with no longer matches.
+        if (string.Equals(Users.Stamp(session.User), session.Stamp, StringComparison.Ordinal)) return session;
+        lock (_credentialChange)
         {
+            session = Sessions.Validate(token);
+            if (session is null) return null;
+            if (string.Equals(Users.Stamp(session.User), session.Stamp, StringComparison.Ordinal)) return session;
             Sessions.Revoke(token);
             return null;
         }
-        return session;
     }
 
     // ---- everything outside /api --------------------------------------------------------
@@ -180,6 +192,9 @@ internal sealed class WebAccess
                 return true;
             case "/auth/logout":
                 await LogoutAsync(context);
+                return true;
+            case "/auth/password":
+                await ChangePasswordAsync(context);
                 return true;
         }
 
@@ -287,7 +302,8 @@ internal sealed class WebAccess
         }
 
         Throttle.Succeeded(user);
-        var (token, session) = Sessions.Create(user);
+        // Null if the user was removed this very moment: the session then ends at its first use.
+        var (token, session) = Sessions.Create(user, Users.Stamp(user) ?? "");
         context.Response.Cookies.Append(CookieName, token, new CookieOptions
         {
             HttpOnly = true,
@@ -339,6 +355,125 @@ internal sealed class WebAccess
             context.Response.Cookies.Delete(CookieName, new CookieOptions { Path = "/", SameSite = SameSiteMode.Strict, HttpOnly = true });
         }
 
+        context.Response.StatusCode = StatusCodes.Status204NoContent;
+    }
+
+    /// <summary>
+    /// A signed-in browser changes its own password. Asks for the current one (a wrong one counts as a
+    /// failed login, so the lock-out covers guessing here too), and signs out the user's other sessions;
+    /// the browser that asked stays signed in.
+    /// </summary>
+    private async Task ChangePasswordAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!HttpMethods.IsPost(request.Method))
+        {
+            Refuse(context, "POST");
+            return;
+        }
+
+        var token = request.Cookies[CookieName];
+        if (Authenticate(context) is not { } session)
+        {
+            await ErrorAsync(context, StatusCodes.Status401Unauthorized, "Not signed in.");
+            return;
+        }
+        if (!OriginAllowed(request) || !Equal(request.Headers[CsrfHeader].ToString(), session.Csrf))
+        {
+            await ErrorAsync(context, StatusCodes.Status403Forbidden, "This request did not come from the page.");
+            return;
+        }
+        if (!request.HasJsonContentType())
+        {
+            await ErrorAsync(context, StatusCodes.Status415UnsupportedMediaType, "Send the passwords as JSON.");
+            return;
+        }
+
+        PasswordChangeRequest? body;
+        try
+        {
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = MaxLoginBodyBytes;
+            body = await request.ReadFromJsonAsync<PasswordChangeRequest>(ApiJson.Options, context.RequestAborted);
+        }
+        catch (BadHttpRequestException ex)
+        {
+            await ErrorAsync(context, ex.StatusCode, "That request is too large.");
+            return;
+        }
+        catch (JsonException)
+        {
+            body = null;
+        }
+        if (body is null)
+        {
+            await ErrorAsync(context, StatusCodes.Status400BadRequest, "That is not a password change.");
+            return;
+        }
+
+        var user = session.User;
+        var current = body.Current ?? "";
+        var replacement = body.New ?? "";
+        // Checked first: they cost nothing and say nothing about the current password.
+        if (UserStore.CheckPassword(replacement, user) is { } problem)
+        {
+            await ErrorAsync(context, StatusCodes.Status400BadRequest, problem);
+            return;
+        }
+        if (string.Equals(current, replacement, StringComparison.Ordinal))
+        {
+            await ErrorAsync(context, StatusCodes.Status400BadRequest, "That is the password you have now. Choose a new one.");
+            return;
+        }
+
+        var address = context.Connection.RemoteIpAddress;
+        if (Throttle.RetryAfter(address, user) is { } wait)
+        {
+            context.Response.Headers.RetryAfter = ((int)Math.Ceiling(wait.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            await ErrorAsync(context, StatusCodes.Status429TooManyRequests,
+                $"Too many wrong passwords. Try again in {Math.Max(1, (int)Math.Ceiling(wait.TotalMinutes))} minute(s).");
+            return;
+        }
+
+        int ended;
+        await _hashing.WaitAsync(context.RequestAborted);
+        try
+        {
+            var good = current.Length <= UserStore.MaxPasswordLength
+                       && await Task.Run(() => Users.Verify(user, current), context.RequestAborted);
+            if (!good)
+            {
+                Throttle.Failed(address, user);
+                _logger.LogWarning("Wrong current password from a session of {User} at {Address}, changing the password.", Safe(user), address);
+                if (Throttle.RetryAfter(address, user) is not null)
+                    _logger.LogWarning("Web logins for {User} from {Address} are locked for a while after repeated failures.", Safe(user), address);
+                await ErrorAsync(context, StatusCodes.Status403Forbidden, "The current password is not right.");
+                return;
+            }
+            Throttle.Succeeded(user);
+
+            // Not cancelled with the request: once the new password is being written, it is finished.
+            ended = await Task.Run(() =>
+            {
+                lock (_credentialChange)
+                {
+                    Users.SetPassword(user, replacement);
+                    Sessions.Restamp(token, Users.Stamp(user) ?? "");
+                    return Sessions.RevokeUser(user, keepToken: token);
+                }
+            });
+        }
+        catch (ArgumentException ex)
+        {
+            // The user was removed meanwhile; their session ends with them.
+            await ErrorAsync(context, StatusCodes.Status409Conflict, ex.Message);
+            return;
+        }
+        finally
+        {
+            _hashing.Release();
+        }
+
+        _logger.LogInformation("{User} changed their web password from {Address}; {Count} other session(s) signed out.", Safe(user), address, ended);
         context.Response.StatusCode = StatusCodes.Status204NoContent;
     }
 

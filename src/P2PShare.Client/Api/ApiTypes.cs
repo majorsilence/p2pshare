@@ -66,6 +66,12 @@ public sealed record ApiError(string Error);
 /// <summary>What a browser sends to log in to a service's web interface (<c>POST /auth/login</c>).</summary>
 public sealed record LoginRequest(string? Username, string? Password);
 
+/// <summary>
+/// A signed-in browser changing its own password (<c>POST /auth/password</c>). The current one is asked
+/// for again, so a browser left signed in can't be used to take the account over.
+/// </summary>
+public sealed record PasswordChangeRequest(string? Current, string? New);
+
 /// <summary>The headers of the web interface's API calls.</summary>
 public static class WebHeaders
 {

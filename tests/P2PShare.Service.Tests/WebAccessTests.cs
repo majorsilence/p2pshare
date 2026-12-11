@@ -12,7 +12,7 @@ namespace P2PShare.Service.Tests;
 /// A browser logging in to a real service over loopback: who is let in, what a signed-in browser may
 /// do and what it is shown, and that nothing at all is served to one that is not signed in.
 /// </summary>
-public class WebAccessTests
+public partial class WebAccessTests
 {
     private const string Password = "correct horse battery";
 

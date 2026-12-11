@@ -70,23 +70,48 @@ internal sealed class RunningService : IAsyncDisposable
         if (startEngine) await service.StartAsync();
 
         var running = new RunningService(directory, service, null!, null!);
-        if (web)
-        {
-            running.Users = new UserStore(directory, iterations: 1_000);
-            running._web = new WebAccessOptions
-            {
-                Users = running.Users,
-                WebRoot = running.WebRoot,
-                Clock = running.Clock,
-                Sessions = new SessionStore(running.Clock),
-                Throttle = new LoginThrottle(running.Clock),
-            };
-        }
+        if (web) running._web = running.MakeWebOptions(new LoginThrottle(running.Clock));
 
         running._app = ServiceHost.Build(new[] { "http://127.0.0.1:0" }, service, Token, running._web);
         await running._app.StartAsync();
         running.Address = new Uri(running._app.Urls.First());
         return running;
+    }
+
+    /// <summary>The web side as a newly started service process makes it: its own user and session stores, reading the data folder.</summary>
+    private WebAccessOptions MakeWebOptions(LoginThrottle throttle)
+    {
+        Users = new UserStore(Directory, iterations: 1_000);
+        Sessions = new SessionStore(Clock, file: File(SessionStore.FileName), log: SessionLog.Add);
+        return new WebAccessOptions
+        {
+            Users = Users,
+            WebRoot = WebRoot,
+            Clock = Clock,
+            Sessions = Sessions,
+            Throttle = throttle,
+        };
+    }
+
+    /// <summary>The signed-in browsers, kept in the data folder as the real service keeps them.</summary>
+    public SessionStore Sessions { get; private set; } = null!;
+
+    /// <summary>What the session store had to say (a file it couldn't read or write).</summary>
+    public List<string> SessionLog { get; } = new();
+
+    /// <summary>
+    /// Stops the web side and starts it again on the same address, with fresh user and session stores
+    /// that know only what the data folder holds, as a restarted or upgraded service would. (The engine
+    /// carries on; it is the web side that has to remember who was signed in.)
+    /// </summary>
+    public async Task RestartAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        // A restart forgets failed logins too: they are kept in memory only.
+        _web = MakeWebOptions(new LoginThrottle(Clock));
+        _app = ServiceHost.Build(new[] { Address.GetLeftPart(UriPartial.Authority) }, Service, Token, _web);
+        await _app.StartAsync();
     }
 
     public async Task<RemoteClient> ConnectAsync(string? token = null) =>

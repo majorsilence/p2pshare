@@ -59,6 +59,8 @@ var web = options.NoWeb
     : new WebAccessOptions
     {
         Users = new UserStore(dataDirectory),
+        // Kept in the data folder, so a restart or an upgrade doesn't sign every browser out.
+        SessionFile = Path.Combine(dataDirectory, SessionStore.FileName),
         WebRoot = options.WebRoot ?? Path.Combine(AppContext.BaseDirectory, "web"),
         TrustedProxies = options.TrustedProxies ?? Array.Empty<System.Net.IPAddress>(),
     };

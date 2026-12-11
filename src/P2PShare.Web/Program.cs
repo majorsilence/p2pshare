@@ -49,7 +49,7 @@ internal static class Program
             try { await client.SignOutAsync(); }
             catch (ShareClientException) { /* already signed out, or unreachable: the sign-in page says which */ }
             Page.Navigate("/login");
-        });
+        }, changePassword: client.ChangePasswordAsync);
 
         // A browser tab closes without warning, so the window's state is kept as it goes. A session that
         // ended (idle too long, signed out elsewhere, the service restarted) goes back to sign in.

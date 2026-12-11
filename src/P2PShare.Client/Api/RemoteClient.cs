@@ -165,6 +165,21 @@ public sealed class RemoteClient : IShareClient
     /// <summary>Ends the browser's session on the service.</summary>
     public Task SignOutAsync() => SendAsync(HttpMethod.Post, "auth/logout");
 
+    /// <summary>
+    /// Changes the signed-in user's password. The service checks the current one (a wrong one counts
+    /// towards the lock-out, like a failed sign-in) and signs the user's other browsers out; this one
+    /// stays signed in.
+    /// </summary>
+    /// <exception cref="ShareClientException">Refused (wrong current password, a new one that can't be used, locked out), with a message for the user.</exception>
+    public async Task ChangePasswordAsync(string current, string replacement)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "auth/password")
+        {
+            Content = JsonContent.Create(new PasswordChangeRequest(current, replacement), options: ApiJson.Options),
+        };
+        using var response = await SendRawAsync(request, RequestTimeout, CancellationToken.None).ConfigureAwait(false);
+    }
+
     // ---- polling --------------------------------------------------------------------------
 
     private async Task PollOnceAsync(CancellationToken token)

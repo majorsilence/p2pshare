@@ -6,7 +6,7 @@ using P2PShare.Service.Web;
 namespace P2PShare.Service.Tests;
 
 /// <summary>The pieces behind the web login, one at a time: hashing, the user file, sessions and the lock-out.</summary>
-public class WebAccountTests : IDisposable
+public partial class WebAccountTests : IDisposable
 {
     private const string Password = "correct horse battery";
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "p2pshare-web-tests", Guid.NewGuid().ToString("N"));

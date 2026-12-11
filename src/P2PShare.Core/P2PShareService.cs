@@ -217,6 +217,9 @@ public sealed class P2PShareService : IAsyncDisposable
     private string TorrentsDirectory => Path.Combine(Settings.AppDataDirectory, "torrents");
     private string DownloadedTorrentsDirectory => Path.Combine(TorrentsDirectory, "downloads");
 
+    /// <summary>Each share's .torrent and what it was built from, so a restart doesn't read every shared file again.</summary>
+    internal string ShareCacheDirectory => Path.Combine(TorrentsDirectory, "shares");
+
     /// <summary>
     /// Starts the background pipeline and restores previous sessions' downloads and shares. Never
     /// throws: a failure in one part (say, the crawler's UDP port being taken) is logged and the
@@ -266,8 +269,9 @@ public sealed class P2PShareService : IAsyncDisposable
         {
             try
             {
-                await Engine.ShareAsync(path, TorrentsDirectory, TrackersSnapshot()).ConfigureAwait(false);
-                Log($"Resumed seeding: {path}");
+                var (_, reused) = await Engine.ShareWithCacheAsync(path, TorrentsDirectory, TrackersSnapshot(), ShareCacheDirectory)
+                    .ConfigureAwait(false);
+                Log(reused ? $"Resumed seeding: {path}" : $"Resumed seeding: {path} (its files changed or were new to this version, so they were read again)");
             }
             catch (Exception ex)
             {
@@ -299,7 +303,7 @@ public sealed class P2PShareService : IAsyncDisposable
     {
         try
         {
-            await Engine.ShareAsync(path, TorrentsDirectory, TrackersSnapshot()).ConfigureAwait(false);
+            await Engine.ShareAsync(path, TorrentsDirectory, TrackersSnapshot(), ShareCacheDirectory).ConfigureAwait(false);
             lock (Settings.SyncRoot)
             {
                 if (!Settings.SharedPaths.Contains(path, StringComparer.OrdinalIgnoreCase))
@@ -397,6 +401,10 @@ public sealed class P2PShareService : IAsyncDisposable
             }
             if (changed) Settings.Save();
         }
+
+        // A share that stops is forgotten, so sharing it again later reads its files afresh.
+        if (snapshot is { IsSeedOnly: true })
+            new ShareCache(ShareCacheDirectory).Remove(Path.Combine(snapshot.SavePath, snapshot.Name));
     }
 
     private static string NormalizePath(string path) =>
