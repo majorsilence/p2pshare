@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>P2PShare</title>
+  <meta name="description" content="P2PShare is a free, open-source file-sharing client with no central server. Search the BitTorrent DHT from your own machine and share Linux distributions, Creative Commons media and public-domain works.">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:title" content="P2PShare: peer-to-peer sharing for open works">
+  <meta property="og:description" content="Search the BitTorrent DHT from your own machine. Download Linux distributions, Creative Commons films and music, and public-domain books.">
+  <meta property="og:image" content="p2pshare-256.png">
+  <link rel="icon" href="p2pshare.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="#">
+        <img src="p2pshare.svg" alt="" width="32" height="32">
+        <span>P2PShare</span>
+      </a>
+      <nav class="nav" aria-label="Sections">
+        <a href="#linux">Linux</a>
+        <a href="#creative-commons">Creative Commons</a>
+        <a href="#public-domain">Public domain</a>
+        <a href="#how">How it works</a>
+        <a class="nav-cta" href="#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow">Free and open source &middot; Windows, Linux, macOS, browser</p>
+          <h1>Share what was made to be shared.</h1>
+          <p class="lede">
+            P2PShare is a file-sharing client in the spirit of Napster and eMule, with no server in
+            the middle. It builds its own search index by listening to the BitTorrent DHT, so you can
+            find and fetch Linux installers, Creative Commons films and music, and public-domain books
+            straight from the people seeding them.
+          </p>
+          <div class="actions">
+            <a class="btn primary" href="#download">Download P2PShare</a>
+            <a class="btn" href="https://github.com/majorsilence/p2pshare">Source on GitHub</a>
+          </div>
+          <ul class="facts">
+            <li><strong>No central index.</strong> Searches run against a database on your own machine.</li>
+            <li><strong>Nothing to sign up for.</strong> No accounts, no ads, no tracking.</li>
+            <li><strong>MIT, Apache-2.0 or BSD-3-Clause.</strong> Your pick.</li>
+          </ul>
+        </div>
+
+        <figure class="window" aria-label="Illustration of the P2PShare search window">
+          <div class="win-bar">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="win-title">P2PShare</span>
+          </div>
+          <div class="win-tabs" aria-hidden="true">
+            <span class="on">Search</span><span>Downloads</span><span>Library</span><span>Network</span>
+          </div>
+          <div class="win-search" aria-hidden="true">
+            <span class="field">debian netinst</span>
+            <span class="pill">Software</span>
+          </div>
+          <table class="win-table">
+            <thead>
+              <tr><th>Name</th><th>Size</th><th>Seeders</th></tr>
+            </thead>
+            <tbody>
+              <tr class="sel"><td>debian-13.8.0-amd64-netinst.iso</td><td>758 MB</td><td>412</td></tr>
+              <tr><td>debian-13.8.0-arm64-netinst.iso</td><td>693 MB</td><td>97</td></tr>
+              <tr><td>debian-13.7.0-amd64-netinst.iso</td><td>754 MB</td><td>31</td></tr>
+              <tr><td>debian-edu-13.8.0-amd64-netinst.iso</td><td>1.1 GB</td><td>18</td></tr>
+            </tbody>
+          </table>
+          <figcaption>Illustration. Results come from your own index, sorted by seeders.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="linux" class="band">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Linux distributions</p>
+          <h2>Download an ISO from the swarm, not one mirror</h2>
+          <p>
+            Most distributions publish official torrents for their installers. Every person who
+            downloads one also uploads it, so release day is fast for everyone and the project's
+            mirrors carry less. Paste the magnet link or open the <code>.torrent</code> in
+            P2PShare, or search your index for the file name.
+          </p>
+        </div>
+
+        <ul class="cards">
+          <li class="card">
+            <h3>Debian</h3>
+            <p>Official torrents for every architecture, for the CD/USB and DVD/USB images.</p>
+            <a href="https://www.debian.org/CD/torrent-cd/">debian.org/CD/torrent-cd</a>
+          </li>
+          <li class="card">
+            <h3>Ubuntu</h3>
+            <p>Desktop and Server images for the current LTS releases, amd64 and arm64.</p>
+            <a href="https://ubuntu.com/download/alternative-downloads">ubuntu.com &rsaquo; alternative downloads</a>
+          </li>
+          <li class="card">
+            <h3>Arch Linux</h3>
+            <p>A magnet link and a torrent for each monthly ISO.</p>
+            <a href="https://archlinux.org/download/">archlinux.org/download</a>
+          </li>
+          <li class="card">
+            <h3>Fedora</h3>
+            <p>Fedora runs its own BitTorrent tracker for Workstation, Server and the Spins.</p>
+            <a href="https://fedoraproject.org/torrents">fedoraproject.org/torrents</a>
+          </li>
+          <li class="card">
+            <h3>Linux Mint</h3>
+            <p>Each edition's page (Cinnamon, Xfce, MATE) has a torrent link beside the mirrors.</p>
+            <a href="https://linuxmint.com/download.php">linuxmint.com/download</a>
+          </li>
+          <li class="card">
+            <h3>AlmaLinux</h3>
+            <p>A <code>.torrent</code> file for every ISO of the supported releases.</p>
+            <a href="https://almalinux.org/get-almalinux/">almalinux.org/get-almalinux</a>
+          </li>
+          <li class="card">
+            <h3>Kali Linux</h3>
+            <p>Installer, virtual machine, Raspberry Pi and NetHunter images, each with a torrent.</p>
+            <a href="https://www.kali.org/get-kali/">kali.org/get-kali</a>
+          </li>
+          <li class="card">
+            <h3>Raspberry Pi OS</h3>
+            <p>Every image has a &ldquo;Download torrent&rdquo; button next to the direct link.</p>
+            <a href="https://www.raspberrypi.com/software/operating-systems/">raspberrypi.com &rsaquo; operating systems</a>
+          </li>
+        </ul>
+
+        <aside class="note">
+          <h3>Check the checksum</h3>
+          <p>
+            BitTorrent verifies every piece against the torrent's hashes, but the torrent is only as
+            trustworthy as where you got it. Take the magnet or <code>.torrent</code> from the
+            distribution's own site, then compare the finished file with the <code>SHA256SUMS</code>
+            the project publishes (and its signature, where there is one). We did exactly that with a
+            Debian 13 netinst image downloaded through P2PShare: the SHA-256 matched Debian's.
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="creative-commons" class="band alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Creative Commons</p>
+          <h2>Films, music and art you are free to pass on</h2>
+          <p>
+            A Creative Commons licence lets anyone copy and share a work as long as they follow its
+            terms (credit the author for CC BY, keep the same licence for CC BY-SA, and so on). That
+            makes these works a natural fit for peer-to-peer: the more people seed them, the better
+            they spread.
+          </p>
+        </div>
+
+        <h3 class="sub">The Blender open movies</h3>
+        <p class="sub-lede">
+          Short films made by the Blender Foundation with open-source tools and released under CC BY.
+          Each magnet link below needs nothing but the DHT; P2PShare fetched Big Buck Bunny this way,
+          from peers alone, in under a minute.
+        </p>
+        <div class="table-scroll">
+          <table class="list">
+            <thead>
+              <tr><th>Title</th><th>Licence</th><th>Magnet link</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Big Buck Bunny</td><td>CC BY 3.0</td>
+                <td><a class="magnet" href="magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&amp;dn=Big+Buck+Bunny">dd8255ec&hellip;6d1c</a></td>
+              </tr>
+              <tr>
+                <td>Sintel</td><td>CC BY 3.0</td>
+                <td><a class="magnet" href="magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&amp;dn=Sintel">08ada5a7&hellip;5a10</a></td>
+              </tr>
+              <tr>
+                <td>Tears of Steel</td><td>CC BY 3.0</td>
+                <td><a class="magnet" href="magnet:?xt=urn:btih:209c8226b299b308beaf2b9cd3fb49212dbd13ec&amp;dn=Tears+of+Steel">209c8226&hellip;13ec</a></td>
+              </tr>
+              <tr>
+                <td>Cosmos Laundromat</td><td>CC BY 4.0</td>
+                <td><a class="magnet" href="magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&amp;dn=Cosmos+Laundromat">c9e15763&hellip;3056</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="small">
+          Info-hashes as listed on <a href="https://webtorrent.io/free-torrents">WebTorrent's free torrents</a> page,
+          which also carries <em>The WIRED CD</em>, a CC-licensed music compilation.
+        </p>
+
+        <ul class="cards two">
+          <li class="card">
+            <h3>Share your own</h3>
+            <p>
+              Made something under a CC licence? Use <strong>Share File...</strong> or <strong>Share Folder...</strong> on the <strong>Library</strong>
+              tab. P2PShare makes the torrent and seeds it; <strong>Copy magnet link</strong> gives you
+              a link to post next to your licence notice.
+            </p>
+          </li>
+          <li class="card">
+            <h3>Keep the credit with the file</h3>
+            <p>
+              Put a <code>LICENSE.txt</code> or <code>CREDITS.txt</code> in the folder you share. The
+              licence travels with every copy, which is what CC BY asks for.
+            </p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="public-domain" class="band">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Public domain and open data</p>
+          <h2>Books, recordings and archives that belong to everyone</h2>
+          <p>
+            Works in the public domain have no copyright left to respect: old books, early films,
+            government records, recordings released to the public. Several large libraries already
+            offer them over BitTorrent.
+          </p>
+        </div>
+
+        <ul class="cards">
+          <li class="card">
+            <h3>Internet Archive</h3>
+            <p>
+              Over a million items can be downloaded by BitTorrent: open an item and use its
+              <strong>Torrent</strong> link, or search with <code>format:"Archive BitTorrent"</code>.
+              Its public-domain film, book and audio collections are a good place to start.
+            </p>
+            <a href="https://help.archive.org/help/archive-bittorrents/">help.archive.org &rsaquo; BitTorrents</a>
+          </li>
+          <li class="card">
+            <h3>LibriVox</h3>
+            <p>
+              Free audiobooks of public-domain texts, read by volunteers and placed in the public
+              domain themselves. The recordings are kept on the Internet Archive.
+            </p>
+            <a href="https://librivox.org/">librivox.org</a>
+          </li>
+          <li class="card">
+            <h3>Academic Torrents</h3>
+            <p>
+              Hundreds of terabytes of research datasets, papers and courses shared by BitTorrent.
+              Licences vary by item, so read each one before you reshare.
+            </p>
+            <a href="https://academictorrents.com/">academictorrents.com</a>
+          </li>
+        </ul>
+
+        <aside class="note">
+          <h3>&ldquo;Public domain&rdquo; depends on where you are</h3>
+          <p>
+            Copyright terms differ between countries, so a book that is free in one may still be
+            protected in another. The collections above say what they have checked; when in doubt,
+            go by the law where you live.
+          </p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="how" class="band alt">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">How it works</p>
+          <h2>Search without a search server</h2>
+          <p>
+            Classic file-sharing networks each had some central index. P2PShare has none: it builds
+            one on your computer from what passes through the public BitTorrent DHT.
+          </p>
+        </div>
+        <ol class="steps">
+          <li>
+            <h3>Listen</h3>
+            <p>
+              A small DHT node joins the network and asks other nodes for samples of the torrents
+              they know about (BEP 51), and notes the torrents peers ask it about.
+            </p>
+          </li>
+          <li>
+            <h3>Look up</h3>
+            <p>
+              For each new info-hash it fetches the real name, file list and size from the peers
+              sharing it, then asks trackers how many seeders there are.
+            </p>
+          </li>
+          <li>
+            <h3>Index</h3>
+            <p>
+              Results go into a local SQLite full-text index, sorted into categories such as software,
+              video, music and books. Your searches never leave your machine.
+            </p>
+          </li>
+          <li>
+            <h3>Download and share</h3>
+            <p>
+              Pick a result, paste a magnet link or open a <code>.torrent</code>. P2PShare downloads
+              it from the swarm and keeps seeding, so the next person gets it faster.
+            </p>
+          </li>
+        </ol>
+        <p class="small">
+          The full design, with measurements, is in the
+          <a href="https://github.com/majorsilence/p2pshare#how-search-actually-works">README</a>.
+        </p>
+      </div>
+    </section>
+
+    <section id="download" class="band">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Download</p>
+          <h2>Get P2PShare</h2>
+          <p>
+            Every package is self-contained: there is no .NET runtime to install. Each release lists
+            a <code>SHA256SUMS.txt</code> for its files.
+          </p>
+        </div>
+        <ul class="cards">
+          <li class="card platform">
+            <h3>Windows</h3>
+            <p>Installer for x64 and arm64, or a zip. Optionally runs the engine as a Windows service.</p>
+            <p class="files"><code>p2pshare-&lt;version&gt;-win-x64-setup.exe</code></p>
+          </li>
+          <li class="card platform">
+            <h3>Linux</h3>
+            <p><code>.deb</code> and <code>.rpm</code> for x64 and arm64, for the window and for the headless service.</p>
+            <p class="files"><code>p2pshare_&lt;version&gt;_amd64.deb</code></p>
+          </li>
+          <li class="card platform">
+            <h3>macOS</h3>
+            <p>A <code>.dmg</code> for Apple silicon. Not notarized, so macOS asks you to allow it once.</p>
+            <p class="files"><code>p2pshare-&lt;version&gt;-osx-arm64.dmg</code></p>
+          </li>
+          <li class="card platform">
+            <h3>In a browser</h3>
+            <p>Run the service on a home server and use the same window from a phone or laptop, behind a login.</p>
+            <p class="files"><code>p2pshare-service</code> package</p>
+          </li>
+        </ul>
+        <div class="actions center">
+          <a class="btn primary" href="https://github.com/majorsilence/p2pshare/releases/latest">Latest release</a>
+          <a class="btn" href="https://github.com/majorsilence/p2pshare/blob/main/DEPLOYING.md">Install guide</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt legal">
+      <div class="wrap narrow">
+        <h2>Use it for what you are allowed to share</h2>
+        <p>
+          P2PShare is general-purpose BitTorrent software, like any other BitTorrent client. It
+          fetches from whoever is sharing a given torrent and cannot tell a Linux ISO from something
+          you have no right to copy. What you download and share is your responsibility: stick to
+          works whose licence lets you, such as the ones on this page, and follow the copyright law
+          where you live.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-row">
+      <span>&copy; The P2PShare contributors &middot; MIT OR Apache-2.0 OR BSD-3-Clause</span>
+      <span>
+        <a href="https://github.com/majorsilence/p2pshare">GitHub</a> &middot;
+        <a href="https://github.com/majorsilence/p2pshare/issues">Issues</a> &middot;
+        <a href="https://github.com/majorsilence/p2pshare/releases">Releases</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>
