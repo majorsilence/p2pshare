@@ -9,7 +9,7 @@ namespace P2PShare.Desktop.Dialogs;
 /// </summary>
 public sealed class PasswordDialog : Form
 {
-    private const int Margin = 12;
+    private const int Pad = 12;
     private const int FieldHeight = 24;
     private const int LabelHeight = 18;
 
@@ -41,22 +41,22 @@ public sealed class PasswordDialog : Form
         _ok.StyleClasses.Add("primary");
         _ok.Click += async (_, _) => await SubmitAsync();
 
-        var y = Margin;
+        var y = Pad;
         foreach (var (caption, box) in new[] { ("Current password", _current), ("New password (at least 10 characters)", _new), ("New password again", _again) })
         {
-            var width = size.Width - 2 * Margin;
-            Controls.Add(new Label { Text = caption, Left = Margin, Top = y, Width = width, Height = LabelHeight });
-            box.SetBounds(Margin, y + LabelHeight + 2, width, FieldHeight);
+            var width = size.Width - 2 * Pad;
+            Controls.Add(new Label { Text = caption, Left = Pad, Top = y, Width = width, Height = LabelHeight });
+            box.SetBounds(Pad, y + LabelHeight + 2, width, FieldHeight);
             Controls.Add(box);
             y += LabelHeight + FieldHeight + 12;
         }
 
         // Two lines, so a refusal can wrap on a phone.
-        _problem.SetBounds(Margin, y, size.Width - 2 * Margin, 36);
+        _problem.SetBounds(Pad, y, size.Width - 2 * Pad, 36);
         Controls.Add(_problem);
 
-        var buttonTop = Math.Max(y + 40, size.Height - 32 - Margin);
-        _cancel.SetBounds(size.Width - Margin - 85, buttonTop, 85, 32);
+        var buttonTop = Math.Max(y + 40, size.Height - 32 - Pad);
+        _cancel.SetBounds(size.Width - Pad - 85, buttonTop, 85, 32);
         _ok.SetBounds(_cancel.Left - 91, buttonTop, 85, 32);
         Controls.Add(_ok);
         Controls.Add(_cancel);
@@ -67,7 +67,7 @@ public sealed class PasswordDialog : Form
     }
 
     /// <summary>The height the dialog needs for its fields, message and buttons.</summary>
-    public const int PreferredHeight = Margin + 3 * (LabelHeight + FieldHeight + 12) + 40 + 32 + Margin;
+    public const int PreferredHeight = Pad + 3 * (LabelHeight + FieldHeight + 12) + 40 + 32 + Pad;
 
     /// <summary>What the dialog says is wrong, for tests.</summary>
     internal string Problem => _problem.Text;
