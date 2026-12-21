@@ -36,7 +36,10 @@ plutil -lint "$app/Contents/Info.plist"
 # Everything in Contents/MacOS counts as code to codesign, the .NET assemblies included, so each
 # file is signed before the bundle is (the approach Avalonia documents for .app bundles). The main
 # executable is left for last: signing it signs the bundle, which needs everything else signed.
+# The old signature is removed first: some .NET runtime libraries carry one dated a few minutes off,
+# and codesign refuses to replace it ("timestamps differ by 182 seconds", dotnet/dotnet#11831).
 find "$app/Contents/MacOS" -type f ! -name P2PShare.Desktop -print0 | while IFS= read -r -d '' file; do
+  codesign --remove-signature "$file" 2>/dev/null || true # most files have none
   codesign --force --sign - "$file"
 done
 codesign --force --sign - "$app"

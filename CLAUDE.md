@@ -59,7 +59,9 @@ an absolute or `./` path; this repo has `core.filemode=true`, so stage with
 `git -c core.filemode=false add` or the scripts lose their exec bit; Windows PowerShell 5.1 leaves
 `$PSScriptRoot` empty in `param()` defaults under `-File` (set defaults in the script body); on
 macOS sign every file in `Contents/MacOS` except the main executable, then the bundle (signing the
-main executable signs the bundle, which fails while the assemblies are unsigned). A manual or
+main executable signs the bundle, which fails while the assemblies are unsigned), and remove each file's old signature
+first (.NET 10.0.16 libraries made `codesign --force` fail with "timestamps differ by 182 seconds",
+dotnet/dotnet#11831). A manual or
 branch run can't be started with `workflow_dispatch` until `release.yml` is on main; to test a
 change to it on a branch, add a temporary `push: branches:` trigger and remove it before merging.
 Proven by a green Actions run: every package builds and its smoke test passes on Ubuntu x64 and
