@@ -27,13 +27,14 @@ public sealed partial class SearchTab : UserControl
         ("First seen", 130, SearchSort.FirstSeen),
     };
 
-    private sealed record Request(string Query, ContentCategory? Category, bool HideAdult, SearchSort Sort, bool Descending);
+    private sealed record Request(string Query, ContentCategory? Category, bool HideAdult, bool OpenOnly, SearchSort Sort, bool Descending);
 
     private sealed record Outcome(Request Request, IReadOnlyList<SearchResult> Results, string? Error);
 
     private readonly IShareClient _client;
     private readonly ComboBox _category;
     private readonly CheckBox _hideAdult;
+    private readonly CheckBox _openOnly;
     private readonly Label _statusLabel;
     private readonly Timer _timer;
     private readonly Notice _notice = new();
@@ -85,6 +86,7 @@ public sealed partial class SearchTab : UserControl
             : 0;
 
         _hideAdult = new CheckBox { Height = 24, Text = "Hide adult", Checked = ui.HideAdult };
+        _openOnly = new CheckBox { Height = 24, Text = "Open licensed only", Checked = ui.OpenOnly };
 
         var download = new Button { Text = "Download" };
         download.StyleClasses.Add("primary");
@@ -102,6 +104,7 @@ public sealed partial class SearchTab : UserControl
             new ToolItem(clearButton, 70) { Span = 1 },
             new ToolItem(_category, 150) { Span = 3 },
             new ToolItem(_hideAdult, 110) { Span = 3 },
+            new ToolItem(_openOnly, 160) { Span = 6 },
             new ToolItem(download, 110) { NewRow = true },
             new ToolItem(showFiles, 110),
             new ToolItem(copyMagnet, 140),
@@ -159,6 +162,7 @@ public sealed partial class SearchTab : UserControl
         QueryBox.TextChanged += (_, _) => _typingDue = DateTime.UtcNow + TypingPause;
         _category.SelectedIndexChanged += (_, _) => FiltersChanged();
         _hideAdult.CheckedChanged += (_, _) => FiltersChanged();
+        _openOnly.CheckedChanged += (_, _) => FiltersChanged();
 
         _timer = new Timer { Interval = 100 };
         _timer.Tick += (_, _) => Tick();
@@ -193,7 +197,7 @@ public sealed partial class SearchTab : UserControl
         Enum.TryParse<ContentCategory>(_category.SelectedItem?.ToString(), out var chosen) ? chosen : null;
 
     private Request CurrentRequest() =>
-        new(QueryBox.Text.Trim(), SelectedCategory, _hideAdult.Checked, _sort, _descending);
+        new(QueryBox.Text.Trim(), SelectedCategory, _hideAdult.Checked, _openOnly.Checked, _sort, _descending);
 
     private bool ScrolledDown => Results.TopItem is { Index: > 0 };
 
@@ -209,7 +213,7 @@ public sealed partial class SearchTab : UserControl
             try
             {
                 var found = await client.SearchAsync(request.Query, ResultLimit, request.Category,
-                    request.HideAdult, request.Sort, request.Descending).ConfigureAwait(false);
+                    request.HideAdult, request.Sort, request.Descending, request.OpenOnly).ConfigureAwait(false);
                 return new Outcome(request, found, null);
             }
             catch (Exception ex)
@@ -355,6 +359,7 @@ public sealed partial class SearchTab : UserControl
             var ui = _client.Ui;
             ui.SearchCategory = SelectedCategory?.ToString() ?? "";
             ui.HideAdult = _hideAdult.Checked;
+            ui.OpenOnly = _openOnly.Checked;
             ui.SearchSort = _sort.ToString();
             ui.SearchSortDescending = _descending;
         }

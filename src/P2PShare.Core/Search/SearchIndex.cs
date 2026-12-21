@@ -75,6 +75,7 @@ public sealed class SearchIndex : IDisposable
                     last_seen_utc TEXT NOT NULL,
                     seen_count INTEGER NOT NULL DEFAULT 1,
                     category TEXT,
+                    open_license INTEGER,
                     seeders INTEGER,
                     leechers INTEGER,
                     scraped_utc TEXT
@@ -89,7 +90,7 @@ public sealed class SearchIndex : IDisposable
         // Before any row is updated below: this replaces the first release's over-eager update trigger.
         _ftsAvailable = TryEnableFullTextSearch();
 
-        AddMissingColumns(("category", "TEXT"), ("seeders", "INTEGER"), ("leechers", "INTEGER"), ("scraped_utc", "TEXT"));
+        AddMissingColumns(("category", "TEXT"), ("seeders", "INTEGER"), ("leechers", "INTEGER"), ("scraped_utc", "TEXT"), ("open_license", "INTEGER"));
         CategoriseUncategorised();
 
         using (var cmd = _connection.CreateCommand())
@@ -139,7 +140,7 @@ public sealed class SearchIndex : IDisposable
         var pending = new List<(long Id, string Name, string FilesJson)>();
         using (var cmd = _connection.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, name, files_json FROM torrents WHERE category IS NULL";
+            cmd.CommandText = "SELECT id, name, files_json FROM torrents WHERE category IS NULL OR open_license IS NULL";
             using var reader = cmd.ExecuteReader();
             while (reader.Read()) pending.Add((reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
         }
@@ -148,9 +149,10 @@ public sealed class SearchIndex : IDisposable
         using var tx = _connection.BeginTransaction();
         using var update = _connection.CreateCommand();
         update.Transaction = tx;
-        update.CommandText = "UPDATE torrents SET category = $category WHERE id = $id";
+        update.CommandText = "UPDATE torrents SET category = $category, open_license = $open WHERE id = $id";
         var categoryParam = update.Parameters.Add("$category", SqliteType.Text);
         var idParam = update.Parameters.Add("$id", SqliteType.Integer);
+        var openParam = update.Parameters.Add("$open", SqliteType.Integer);
 
         foreach (var (id, name, filesJson) in pending)
         {
@@ -159,9 +161,9 @@ public sealed class SearchIndex : IDisposable
             catch (JsonException) { /* classify from the name alone */ }
 
             idParam.Value = id;
-            categoryParam.Value = ContentClassifier
-                .Classify(name, (files ?? new()).Select(f => (f.Path, f.Length)))
-                .ToString();
+            var listed = (files ?? new()).Select(f => (f.Path, f.Length)).ToList();
+            categoryParam.Value = ContentClassifier.Classify(name, listed).ToString();
+            openParam.Value = ContentClassifier.IsLikelyOpen(name, listed);
             update.ExecuteNonQuery();
         }
 
@@ -216,18 +218,20 @@ public sealed class SearchIndex : IDisposable
             bool isNew = GetUnlocked(hash) is null;
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO torrents (info_hash, name, total_size, file_count, files_json, magnet, first_seen_utc, last_seen_utc, seen_count, category)
-                VALUES ($hash, $name, $size, $count, $files, $magnet, $now, $now, 1, $category)
+                INSERT INTO torrents (info_hash, name, total_size, file_count, files_json, magnet, first_seen_utc, last_seen_utc, seen_count, category, open_license)
+                VALUES ($hash, $name, $size, $count, $files, $magnet, $now, $now, 1, $category, $open)
                 ON CONFLICT(info_hash) DO UPDATE SET
                     name = excluded.name,
                     total_size = excluded.total_size,
                     file_count = excluded.file_count,
                     files_json = excluded.files_json,
                     category = excluded.category,
+                    open_license = excluded.open_license,
                     last_seen_utc = excluded.last_seen_utc,
                     seen_count = seen_count + 1;
                 """;
             cmd.Parameters.AddWithValue("$category", category.ToString());
+            cmd.Parameters.AddWithValue("$open", ContentClassifier.IsLikelyOpen(name, metadata.Files));
             cmd.Parameters.AddWithValue("$hash", hash);
             cmd.Parameters.AddWithValue("$name", name);
             cmd.Parameters.AddWithValue("$size", metadata.TotalSize);
@@ -518,17 +522,18 @@ public sealed class SearchIndex : IDisposable
 
     /// <summary>
     /// Matches names against <paramref name="query"/>, optionally restricted to one category or with
-    /// adult results left out. An empty query lists the whole index. <paramref name="sort"/> orders
+    /// adult results left out, or to what looks openly licensed. An empty query lists the whole index. <paramref name="sort"/> orders
     /// every match before <paramref name="limit"/> is applied, not just the rows returned.
     /// </summary>
     public IReadOnlyList<SearchResult> Search(
         string query, int limit = 200, ContentCategory? category = null, bool excludeAdult = false,
-        SearchSort sort = SearchSort.Default, bool descending = true)
+        SearchSort sort = SearchSort.Default, bool descending = true, bool openOnly = false)
     {
         // Filter clauses are fixed text; the values are bound as parameters.
         var filter = "";
         if (category is not null) filter += " AND t.category = $category";
         else if (excludeAdult) filter += " AND COALESCE(t.category, '') <> 'Adult'";
+        if (openOnly) filter += " AND t.open_license = 1";
 
         void Bind(SqliteCommand cmd)
         {

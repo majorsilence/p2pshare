@@ -123,7 +123,7 @@ internal static partial class ServiceApi
 
         api.MapGet("activity", (long? after) => activity.Page(after ?? 0));
 
-        api.MapGet("search", async (string? q, int? limit, string? category, bool? hideAdult, string? sort, bool? desc) =>
+        api.MapGet("search", async (string? q, int? limit, string? category, bool? hideAdult, string? sort, bool? desc, bool? openOnly) =>
         {
             ContentCategory? chosen = Enum.TryParse<ContentCategory>(category, out var c) && Enum.IsDefined(c) ? c : null;
             var order = Enum.TryParse<SearchSort>(sort, out var s) && Enum.IsDefined(s) ? s : SearchSort.Default;
@@ -131,7 +131,7 @@ internal static partial class ServiceApi
             if (query.Length > 200) return Bad("That search is too long.");
 
             var found = await Task.Run(() => service.Index.Search(
-                query, Math.Clamp(limit ?? 200, 1, MaxSearchLimit), chosen, hideAdult ?? false, order, desc ?? true));
+                query, Math.Clamp(limit ?? 200, 1, MaxSearchLimit), chosen, hideAdult ?? false, order, desc ?? true, openOnly ?? false));
             return Results.Json(found, ApiJson.Options);
         });
 

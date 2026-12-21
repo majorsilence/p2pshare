@@ -44,7 +44,7 @@ public interface IShareClient : IAsyncDisposable
 
     Task<IReadOnlyList<SearchResult>> SearchAsync(
         string query, int limit, ContentCategory? category, bool excludeAdult, SearchSort sort, bool descending,
-        CancellationToken token = default);
+        bool openOnly = false, CancellationToken token = default);
 
     Task<IReadOnlyList<IndexedFile>> GetFilesAsync(string infoHashHex, CancellationToken token = default);
 

@@ -164,6 +164,12 @@ which kind of file holds most of its bytes, with the name as a tie-breaker
 by default. It is a guess from text written by strangers: expect some mistakes in both directions,
 and don't rely on it as a safety filter.
 
+**Open licensed only** (off by default) keeps the results whose name spells out a free licence
+(Creative Commons, CC0, public domain), is from Project Gutenberg, or starts with a well-known open project (the Blender
+Foundation films; Linux and BSD images, LibreOffice, GIMP and the like). Torrents carry no licence
+information, so this is a guess from what a stranger typed, not proof that sharing a file is legal.
+It is deliberately narrow and hides many open works; check the licence at the publisher's own site.
+
 ### Trackers
 
 Downloads and the torrents you share also use BitTorrent trackers, as a speed-up on top of the DHT.
@@ -450,7 +456,7 @@ browser's own file picker.
   copied for a download leaves trackers out, because a tracker address can contain a private key.
 - Keys: **Ctrl+F** search, **Enter** download the selected result, **Esc** clear the search box,
   **F5** refresh, **Delete** remove a transfer (it asks first).
-- The window size, tab, category, "Hide adult" and sort order are remembered (a browser keeps them in
+- The window size, tab, category, "Hide adult", "Open licensed only" and sort order are remembered (a browser keeps them in
   its own storage).
 - **The layout follows the width**, in the window as in the browser: under 600 pixels it is a phone's
   (stacked buttons, fewer columns), and from 840 every column shows. Drag the window narrow to see it.

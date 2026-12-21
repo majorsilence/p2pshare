@@ -27,6 +27,9 @@ public sealed class UiState
     /// <summary>Public DHT traffic includes plenty of adult material; left out unless asked for.</summary>
     public bool HideAdult { get; set; } = true;
 
+    /// <summary>Only what looks openly licensed or public domain.</summary>
+    public bool OpenOnly { get; set; }
+
     public string SearchSort { get; set; } = "Default";
     public bool SearchSortDescending { get; set; } = true;
 

@@ -45,9 +45,9 @@ public sealed class LocalClient : IShareClient
 
     public Task<IReadOnlyList<SearchResult>> SearchAsync(
         string query, int limit, ContentCategory? category, bool excludeAdult, SearchSort sort, bool descending,
-        CancellationToken token = default) =>
+        bool openOnly = false, CancellationToken token = default) =>
         Task.Run<IReadOnlyList<SearchResult>>(
-            () => _service.Index.Search(query, limit, category, excludeAdult, sort, descending), token);
+            () => _service.Index.Search(query, limit, category, excludeAdult, sort, descending, openOnly), token);
 
     public Task<IReadOnlyList<IndexedFile>> GetFilesAsync(string infoHashHex, CancellationToken token = default) =>
         Task.Run(() => _service.Index.GetFiles(infoHashHex), token);

@@ -109,6 +109,10 @@ public class ContentClassifierTests
     [InlineData("Someone & Someone 4on2 scene")]
     [InlineData("clip collection 18+")]
     [InlineData("成人 合集")]
+    [InlineData("CzechGangBang.13.720p")]
+    [InlineData("SomeoneBlowjobs 4")]
+    [InlineData("[site.com] FC2-PPV-1234567")]
+    [InlineData("Dad Fucks Daughter And Cumshot")]
     public void Further_adult_naming_styles_are_recognised(string name) =>
         Assert.Equal(ContentCategory.Adult, Classify(name, ("a.mp4", 700 * MB)));
 
@@ -128,12 +132,57 @@ public class ContentClassifierTests
         Assert.Equal(ContentCategory.Adult, Classify(name, (file, 700 * MB)));
 
     [Theory]
+    [InlineData("gloryhole")]
+    [InlineData("orgasm")]
+    [InlineData("orgy")]
+    [InlineData("nubile")]
+    [InlineData("fellatio")]
+    [InlineData("cunnilingus")]
+    [InlineData("handjob")]
+    [InlineData("footjob")]
+    [InlineData("upskirt")]
+    [InlineData("futanari")]
+    [InlineData("shemale")]
+    [InlineData("bdsm")]
+    [InlineData("femdom")]
+    public void Explicit_terms_count_for_video_but_not_for_music(string word)
+    {
+        Assert.Equal(ContentCategory.Adult, Classify($"Some {word} clip", ("a.mp4", 700 * MB)));
+        Assert.Equal(ContentCategory.Music, Classify($"Some {word} song", ("a.mp3", 10 * MB)));
+    }
+
+    [Theory]
     [InlineData("Fuck Buttons - Slow Focus", "a.mp3", ContentCategory.Music)] // only counts for video and pictures
     [InlineData("Pussy Riot A Punk Prayer", "a.mkv", ContentCategory.Video)]
     [InlineData("Hardcore Henry 2015 1080p", "a.mkv", ContentCategory.Video)]
+    [InlineData("Gang Bangalore Stories", "a.mkv", ContentCategory.Video)]
     [InlineData("BBC Planet Earth", "a.mkv", ContentCategory.Video)]
     public void Ordinary_titles_with_suggestive_words_are_left_alone(string name, string file, ContentCategory expected) =>
         Assert.Equal(expected, Classify(name, (file, 700 * MB)));
+
+    [Theory]
+    [InlineData("ubuntu-26.04-desktop-amd64.iso", "a.iso")]
+    [InlineData("debian-13.8.0-amd64-netinst.iso", "a.iso")]
+    [InlineData("Big Buck Bunny", "Big Buck Bunny.mp4")]
+    [InlineData("Some Album (CC BY-SA 4.0)", "a.mp3")]
+    [InlineData("Public Domain Classics", "a.mkv")]
+    [InlineData("Project Gutenberg Science Fiction", "a.epub")]
+    [InlineData("pgdvd042010", "pgdvd042010.iso")]
+    [InlineData("Old Novels", "Project_Gutenberg/novel.txt")]
+    public void Openly_licensed_names_are_recognised(string name, string file) =>
+        Assert.True(ContentClassifier.IsLikelyOpen(name, new[] { (file, 700 * MB) }));
+
+    [Theory]
+    [InlineData("Some.Film.2025.1080p", "a.mkv")]
+    [InlineData("Adobe Photoshop CC by someone", "setup.exe")]
+    [InlineData("Ubuntu 26 Unleashed", "book.epub")]          // a book about it
+    [InlineData("Fedora 1978 1080p", "a.mkv")]                // a film
+    [InlineData("Blender Market addons pack", "a.zip")]
+    [InlineData("GIMP 3.0 + crack", "setup.exe")]
+    [InlineData("Public Domain porn", "a.mp4")]
+    [InlineData("Gutenberg 2023 1080p", "a.mkv")]             // not the project
+    public void Anything_else_is_not_assumed_to_be_open(string name, string file) =>
+        Assert.False(ContentClassifier.IsLikelyOpen(name, new[] { (file, 700 * MB) }));
 
     [Fact]
     public void Hostile_input_is_handled()

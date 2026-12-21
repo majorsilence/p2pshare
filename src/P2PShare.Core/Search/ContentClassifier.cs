@@ -11,7 +11,7 @@ namespace P2PShare.Core.Search;
 public static class ContentClassifier
 {
     /// <summary>Bump when the rules change, so that an existing index is labelled again.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     private enum Kind { Video, Audio, Book, Program, DiskImage, Archive, Image, GameFile }
 
@@ -37,11 +37,16 @@ public static class ContentClassifier
     private static readonly Regex AdultMarkers = New(
         @"\b(xxx|porn|porno|pornography|hentai|erotica|adult video|onlyfans|brazzers|jav|anal|blowjob|creampie|" +
         @"gangbang|bukkake|milf|[2-9]on[1-9]|pornhub|legalporno|xchina|bangbros|naughtyamerica|realitykings|evilangel|tushy|" +
-        @"blowjobs|cumshots?|deepthroat|big (tits|boobs|cock)|порно)\b");
+        @"blowjobs|cumshots?|deepthroat|big (tits|boobs|cock)|fc2 ?ppv|порно)\b");
+
+    // Words nothing innocent contains, found even when run into another: "SomethingGangBang".
+    private static readonly Regex JoinedAdultMarkers = New(
+        @"gang ?bang(s|ed|ing)?\b|blowjob|creampie|cumshot|deepthroat|bukkake");
 
     // Words that songs, books and documentaries use too: they only count when the content is video or pictures.
     private static readonly Regex VisualAdultMarkers = New(
-        @"\b(fuck(s|ed|ing)?|pussy|sluts?|horny|busty|tits|sexx[a-z]*|hardcore (sex|roleplay))\b");
+        @"\b(fuck(s|ed|ing)?|pussy|sluts?|horny|busty|tits|sexx[a-z]*|hardcore (sex|roleplay)|" +
+        @"gloryholes?|orgasms?|orgy|orgies|nubiles?|fellatio|cunnilingus|hand ?jobs?|foot ?jobs?|upskirts?|futanari|shemales?|bdsm|femdom)\b");
 
     // Markers that word boundaries and separator clean-up would miss; matched against the raw text.
     private static readonly Regex RawAdultMarkers = New(@"(?<!\d)18\+|18禁|成人|成年|無修正|无码|無碼|色情|里番|裏番");
@@ -75,6 +80,48 @@ public static class ContentClassifier
 
     private static readonly Regex SoftwareWords = New(
         @"\b(windows|win(32|64)|linux|ubuntu|debian|fedora|macos|mac os|x64|x86|amd64|setup|installer|portable|activator|keygen|crack(ed)?)\b");
+
+    // Licences spelled out in the name. "CC BY" alone is not enough: "Photoshop CC by someone".
+    private static readonly Regex LicenceWords = New(
+        @"\b(creative commons|cc0|cc by (sa|nc|nd|[1-4] ?0)|public domain)\b");
+
+    // Blender Foundation films, all released under Creative Commons.
+    private static readonly Regex OpenFilms = New(
+        @"^(big buck bunny|sintel|tears of steel|elephants dream|cosmos laundromat)\b");
+
+    // Free software that is commonly shared by torrent: the project's name first, then a version or platform.
+    private static readonly Regex OpenSoftware = New(
+        @"^(ubuntu|kubuntu|xubuntu|lubuntu|debian|fedora|archlinux|arch linux|linuxmint|linux mint|manjaro|" +
+        @"opensuse|almalinux|rocky( linux)?|kali linux|tails|freebsd|openbsd|netbsd|libreoffice|gimp|inkscape|blender)" +
+        @"( (linux|gnu|desktop|server|live|netinst|workstation|cinnamon|mate|xfce|kde|gnome|leap|tumbleweed|" +
+        @"amd64|arm64|x86|x64|i386))* v?\d");
+
+    // Project Gutenberg's public domain books, and the disc images it publishes (pgdvd042010.iso).
+    private static readonly Regex Gutenberg = New(@"\bproject gutenberg\b|^pg(dvd|cd)\d*\b");
+
+    private static readonly Regex NotOpen = New(@"\b(crack(ed)?|keygen|activator|repack|pre ?activated)\b");
+
+    /// <summary>
+    /// Whether the name suggests something free to share: a licence it spells out, or a well-known open
+    /// project. Torrents carry no licence, so this is a guess from what a stranger typed, and it is
+    /// deliberately narrow: plenty of open works are missed.
+    /// </summary>
+    public static bool IsLikelyOpen(string name, IEnumerable<(string Path, long Length)> files)
+    {
+        var title = Normalise(name).Trim();
+        var list = files.Take(MaxFilesExamined).ToList();
+        if (Matches(NotOpen, title) || list.Any(f => Matches(NotOpen, Normalise(f.Path)))) return false;
+        if (Classify(name, list) == ContentCategory.Adult) return false;
+        if (Matches(LicenceWords, title) || Matches(OpenFilms, title)) return true;
+        // Gutenberg books are often named only inside: by the folder or the file.
+        if (Matches(Gutenberg, title) || list.Any(f => Matches(Gutenberg, Normalise(f.Path)))) return true;
+
+        // A project's name only counts on an installer or disc image, not on a book or video about it.
+        if (!Matches(OpenSoftware, title) || list.Count == 0) return false;
+        var extension = ExtensionOf(list.MaxBy(f => f.Length).Path);
+        return Extensions.TryGetValue(extension, out var kind)
+            && kind is Kind.Program or Kind.DiskImage or Kind.Archive;
+    }
 
     public static ContentCategory Classify(string name, IEnumerable<(string Path, long Length)> files)
     {
@@ -149,7 +196,7 @@ public static class ContentClassifier
         return otherwise;
     }
 
-    private static bool IsAdult(string text) => Matches(AdultMarkers, text) && !Matches(NotAdult, text);
+    private static bool IsAdult(string text) => (Matches(AdultMarkers, text) || Matches(JoinedAdultMarkers, text)) && !Matches(NotAdult, text);
 
     private static bool IsVisualAdult(string text) => Matches(VisualAdultMarkers, text) && !Matches(NotAdult, text);
 

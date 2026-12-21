@@ -47,6 +47,30 @@ public class SeedersAndCategoriesTests
     }
 
     [Fact]
+    public void Search_can_be_limited_to_what_looks_openly_licensed()
+    {
+        using var dir = new TempDir();
+        var path = dir.File("search.db");
+        using (var index = new SearchIndex(path))
+        {
+            Add(index, 1, "Sintel");
+            Add(index, 2, "Some Film");
+            Assert.Equal("Sintel", Assert.Single(index.Search("", openOnly: true)).Name);
+        }
+
+        // A row written by a build without the column is judged at the next start.
+        using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "UPDATE torrents SET open_license = NULL";
+            cmd.ExecuteNonQuery();
+        }
+        using var again = new SearchIndex(path);
+        Assert.Equal("Sintel", Assert.Single(again.Search("", openOnly: true)).Name);
+    }
+
+    [Fact]
     public void Counts_are_stored_and_unknown_hashes_ignored()
     {
         using var dir = new TempDir();

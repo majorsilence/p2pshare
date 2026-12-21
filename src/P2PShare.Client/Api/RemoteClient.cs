@@ -312,10 +312,11 @@ public sealed class RemoteClient : IShareClient
 
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(
         string query, int limit, ContentCategory? category, bool excludeAdult, SearchSort sort, bool descending,
-        CancellationToken token = default)
+        bool openOnly = false, CancellationToken token = default)
     {
         var url = $"api/search?q={Uri.EscapeDataString(query)}&limit={limit}&hideAdult={(excludeAdult ? "true" : "false")}" +
                   $"&sort={sort}&desc={(descending ? "true" : "false")}" +
+                  (openOnly ? "&openOnly=true" : "") +
                   (category is { } c ? $"&category={c}" : "");
         return await GetAsync<List<SearchResult>>(url, RequestTimeout, token).ConfigureAwait(false);
     }
