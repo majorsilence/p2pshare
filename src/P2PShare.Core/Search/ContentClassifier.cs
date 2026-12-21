@@ -11,7 +11,7 @@ namespace P2PShare.Core.Search;
 public static class ContentClassifier
 {
     /// <summary>Bump when the rules change, so that an existing index is labelled again.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
 
     private enum Kind { Video, Audio, Book, Program, DiskImage, Archive, Image, GameFile }
 
@@ -36,16 +36,21 @@ public static class ContentClassifier
 
     private static readonly Regex AdultMarkers = New(
         @"\b(xxx|porn|porno|pornography|hentai|erotica|adult video|onlyfans|brazzers|jav|anal|blowjob|creampie|" +
-        @"gangbang|bukkake|milf|[2-9]on[1-9]|pornhub|legalporno|xchina|bangbros|naughtyamerica|realitykings|evilangel|tushy)\b");
+        @"gangbang|bukkake|milf|[2-9]on[1-9]|pornhub|legalporno|xchina|bangbros|naughtyamerica|realitykings|evilangel|tushy|" +
+        @"blowjobs|cumshots?|deepthroat|big (tits|boobs|cock)|порно)\b");
+
+    // Words that songs, books and documentaries use too: they only count when the content is video or pictures.
+    private static readonly Regex VisualAdultMarkers = New(
+        @"\b(fuck(s|ed|ing)?|pussy|sluts?|horny|busty|tits|sexx[a-z]*|hardcore (sex|roleplay))\b");
 
     // Markers that word boundaries and separator clean-up would miss; matched against the raw text.
-    private static readonly Regex RawAdultMarkers = New(@"(?<!\d)18\+|18禁|成人|無修正|无码|無碼|色情|里番|裏番");
+    private static readonly Regex RawAdultMarkers = New(@"(?<!\d)18\+|18禁|成人|成年|無修正|无码|無碼|色情|里番|裏番");
 
     // A bare release code such as "ABCD-123" is how a large family of adult videos is named.
     private static readonly Regex ReleaseCode = New(@"^[a-z]{3,6}-\d{3,5}(-[a-z]{1,2})?(\.[a-z0-9]{2,4})?$");
 
     // A well-known action film whose title would otherwise trip the first marker above.
-    private static readonly Regex NotAdult = New(@"\bxxx (2002|state of the union|return of xander)");
+    private static readonly Regex NotAdult = New(@"\bxxx (2002|state of the union|return of xander)|\bpussy riot\b");
 
     private static readonly Regex Episode = New(
         @"\b(s\d{1,2} ?e\d{1,3}|\d{1,2}x\d{2}|season ?\d{1,2}|temporada ?\d{1,2}|cap ?\d{2,4}|s\d{2}|episode ?\d{1,3}|complete series)\b");
@@ -80,6 +85,7 @@ public static class ContentClassifier
         var episode = Matches(Episode, title) || Matches(FansubEpisode, rawName);
         var numberedVideos = new HashSet<string>();
         int videoFiles = 0;
+        var visual = IsVisualAdult(title);
 
         foreach (var (path, length) in files.Take(MaxFilesExamined))
         {
@@ -87,6 +93,7 @@ public static class ContentClassifier
             var raw = Clip(path);
             var fileName = raw[(raw.LastIndexOfAny(new[] { '/', '\\' }) + 1)..];
             adult |= IsAdult(text) || Matches(RawAdultMarkers, raw);
+            visual |= IsVisualAdult(text);
             episode |= Matches(Episode, text) || Matches(FansubEpisode, fileName);
 
             var extension = ExtensionOf(path);
@@ -110,6 +117,8 @@ public static class ContentClassifier
 
         // A bare release code only means something when the content is video.
         adult |= dominant == Kind.Video && Matches(ReleaseCode, rawName);
+        if (dominant is Kind.Video or Kind.Image)
+            adult |= visual;
         if (adult) return ContentCategory.Adult;
 
         episode |= numberedVideos.Count >= NumberedFilesForSeries && numberedVideos.Count * 2 >= videoFiles;
@@ -141,6 +150,8 @@ public static class ContentClassifier
     }
 
     private static bool IsAdult(string text) => Matches(AdultMarkers, text) && !Matches(NotAdult, text);
+
+    private static bool IsVisualAdult(string text) => Matches(VisualAdultMarkers, text) && !Matches(NotAdult, text);
 
     private static string Clip(string text) => text.Length > 600 ? text[..600] : text;
 

@@ -119,6 +119,22 @@ public class ContentClassifierTests
     public void Similar_looking_names_are_left_alone(string name, string file, ContentCategory expected) =>
         Assert.Equal(expected, Classify(name, (file, 10 * MB)));
 
+    [Theory]
+    [InlineData("New.Someone.10.12.2026.Hardcore.Roleplay.BBC.Black", "a.mp4")]
+    [InlineData("Fuck_a_realtors_pussy_its_a_bonus.all.delogo", "a.mp4")]
+    [InlineData("sexxsomeone", "set/001.jpg")]
+    [InlineData("(成年コミック) [Someone] Title", "a.zip")]
+    public void Explicit_wording_is_recognised(string name, string file) =>
+        Assert.Equal(ContentCategory.Adult, Classify(name, (file, 700 * MB)));
+
+    [Theory]
+    [InlineData("Fuck Buttons - Slow Focus", "a.mp3", ContentCategory.Music)] // only counts for video and pictures
+    [InlineData("Pussy Riot A Punk Prayer", "a.mkv", ContentCategory.Video)]
+    [InlineData("Hardcore Henry 2015 1080p", "a.mkv", ContentCategory.Video)]
+    [InlineData("BBC Planet Earth", "a.mkv", ContentCategory.Video)]
+    public void Ordinary_titles_with_suggestive_words_are_left_alone(string name, string file, ContentCategory expected) =>
+        Assert.Equal(expected, Classify(name, (file, 700 * MB)));
+
     [Fact]
     public void Hostile_input_is_handled()
     {
