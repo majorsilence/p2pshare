@@ -11,7 +11,7 @@ namespace P2PShare.Core.Search;
 public static class ContentClassifier
 {
     /// <summary>Bump when the rules change, so that an existing index is labelled again.</summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     private enum Kind { Video, Audio, Book, Program, DiskImage, Archive, Image, GameFile }
 
@@ -46,10 +46,16 @@ public static class ContentClassifier
     // Words that songs, books and documentaries use too: they only count when the content is video or pictures.
     private static readonly Regex VisualAdultMarkers = New(
         @"\b(fuck(s|ed|ing)?|pussy|sluts?|horny|busty|tits|sexx[a-z]*|hardcore (sex|roleplay)|" +
-        @"gloryholes?|orgasms?|orgy|orgies|nubiles?|fellatio|cunnilingus|hand ?jobs?|foot ?jobs?|upskirts?|futanari|shemales?|bdsm|femdom)\b");
+        @"gloryholes?|orgasms?|orgy|orgies|nubiles?|fellatio|cunnilingus|hand ?jobs?|foot ?jobs?|upskirts?|futanari|shemales?|bdsm|femdom|ecchi|swinger (wife|wives|couples?)|sex ?(pics|photos))\b|" +
+        @"boobs\b|casting ?couch");
+
+    // Release names of particular sites: "062819-950-carib", "nvg.16.03.18.name".
+    private static readonly Regex SiteCodes = New(
+        @"\b\d{6} \d{2,4} (carib|caribpr|1pon|10mu|paco)\b|^nvg \d\d \d\d \d\d\b");
 
     // Markers that word boundaries and separator clean-up would miss; matched against the raw text.
-    private static readonly Regex RawAdultMarkers = New(@"(?<!\d)18\+|18禁|成人|成年|無修正|无码|無碼|色情|里番|裏番");
+    private static readonly Regex RawAdultMarkers = New(@"(?<!\d)18\+|18禁|成人|成年|無修正|无码|無碼|色情|里番|裏番|" +
+        @"做爱|做愛|性爱|性愛|约炮|約炮|中出|口交|内射|內射|巨乳|爆乳|淫|痴女|調教|调教|オナニー|フェラ|セックス");
 
     // A bare release code such as "ABCD-123" is how a large family of adult videos is named.
     private static readonly Regex ReleaseCode = New(@"^[a-z]{3,6}-\d{3,5}(-[a-z]{1,2})?(\.[a-z0-9]{2,4})?$");
@@ -196,7 +202,7 @@ public static class ContentClassifier
         return otherwise;
     }
 
-    private static bool IsAdult(string text) => (Matches(AdultMarkers, text) || Matches(JoinedAdultMarkers, text)) && !Matches(NotAdult, text);
+    private static bool IsAdult(string text) => (Matches(AdultMarkers, text) || Matches(JoinedAdultMarkers, text) || Matches(SiteCodes, text)) && !Matches(NotAdult, text);
 
     private static bool IsVisualAdult(string text) => Matches(VisualAdultMarkers, text) && !Matches(NotAdult, text);
 

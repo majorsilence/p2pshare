@@ -128,6 +128,13 @@ public class ContentClassifierTests
     [InlineData("Fuck_a_realtors_pussy_its_a_bonus.all.delogo", "a.mp4")]
     [InlineData("sexxsomeone", "set/001.jpg")]
     [InlineData("(成年コミック) [Someone] Title", "a.zip")]
+    [InlineData("CastingCouch-X - Some Name", "a.mp4")]
+    [InlineData("LoveHerBoobs - Some Name - Cardio (24.10.2023)", "a.mp4")]
+    [InlineData("Swinger wife sexlife pics collection", "a.jpg")]
+    [InlineData("062819-950-carib-1080p", "a.mp4")]
+    [InlineData("nvg.16.03.18.some.name", "a.mp4")]
+    [InlineData("[Someone] A Gyaru Story (Ecchi wa)", "001.jpg")]
+    [InlineData("巨乳 cosplay", "a.mp4")]
     public void Explicit_wording_is_recognised(string name, string file) =>
         Assert.Equal(ContentCategory.Adult, Classify(name, (file, 700 * MB)));
 
@@ -156,6 +163,8 @@ public class ContentClassifierTests
     [InlineData("Pussy Riot A Punk Prayer", "a.mkv", ContentCategory.Video)]
     [InlineData("Hardcore Henry 2015 1080p", "a.mkv", ContentCategory.Video)]
     [InlineData("Gang Bangalore Stories", "a.mkv", ContentCategory.Video)]
+    [InlineData("[LoliHouse] Some Anime - 02 [WebRip 1080p]", "a.mkv", ContentCategory.TV)] // a subtitle group
+    [InlineData("Swingers 1996 1080p", "a.mkv", ContentCategory.Video)]
     [InlineData("BBC Planet Earth", "a.mkv", ContentCategory.Video)]
     public void Ordinary_titles_with_suggestive_words_are_left_alone(string name, string file, ContentCategory expected) =>
         Assert.Equal(expected, Classify(name, (file, 700 * MB)));
