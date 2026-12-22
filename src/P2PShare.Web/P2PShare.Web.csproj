@@ -21,7 +21,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Majorsilence.Forms.Avalonia" Version="26.11.20" />
+    <PackageReference Include="Majorsilence.Forms.Avalonia" Version="26.11.21" />
     <PackageReference Include="Avalonia.Browser" Version="12.1.1" />
     <ProjectReference Include="..\P2PShare.Client\P2PShare.Client.csproj" />
   </ItemGroup>

@@ -397,10 +397,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
   and `TrimmerRootAssembly P2PShare.Client` keep the client working.
 - The framework's accessibility and inserted-text scripts load from `data:` URLs, so the page's
   Content-Security-Policy needs `data:` in `script-src`.
-- Up to 26.11.20, text inserted without a key press (emoji picker, dictation, some phone keyboards'
-  digits) never reaches a text box, and the mouse wheel scrolls nothing in a browser (the delta isn't
-  converted to WinForms units). Both are merged upstream (Majorsilence.Forms #764 and #765, 7 December
-  2026) but not in a release yet: take the first one after 26.11.20.
+- Up to 26.11.20 the mouse wheel scrolled nothing in a browser and text inserted without a key press
+  (emoji picker, dictation, some phone keyboards' digits) never reached a text box. 26.11.21 has the fixes
+  (Majorsilence.Forms #764, #765); the wheel was checked in headless Firefox on Linux, the text input not.
 - Browser pane phone emulation (width under 768) reports a pixel ratio of 2 but sizes the canvas at 1x,
   so everything looks twice as big. It is the emulation, not the app: check with `devicePixelRatio`
   forced to 1 before the app starts. Touch scrolling can be exercised with synthetic touch
@@ -414,10 +413,9 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - Fonts and glyphs in the browser: the framework's built-in fonts have no CJK, so a Chinese or Japanese
   torrent name draws as boxes (not the theme's doing); a font looked up by name that the browser lacks, a
   family list or a bold face, answers with its monospace default (see "The window's look").
-- Up to 26.11.20 a browser also draws a box for characters the UI font lacks although a bundled font
-  has them (a password box's U+25CF, arrows): character fallback only asks the platform, which has one
-  face. Fixed upstream in Majorsilence.Forms [#771](https://github.com/majorsilence/Majorsilence.Forms/pull/771); a release carrying it needs no change here. Checked
-  by building the web bundle against packages packed locally from that branch: dots and arrows draw.
+- Up to 26.11.20 a browser also drew a box for characters the UI font lacks although a bundled font
+  has them (a password box's U+25CF, arrows). Fixed in 26.11.21
+  ([#771](https://github.com/majorsilence/Majorsilence.Forms/pull/771)).
 - Driving the page from the Browser pane: the `type` action doesn't reach a text box (the inserted-text
   gap above); the `key` action with space-separated keys does, and `ctrl+a` then keys replaces the text.
   The colour scheme (`resize_window` `colorScheme`) is followed live, with no reload.
@@ -474,7 +472,7 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
 - The headless renderer used by the tests keeps showing what it first drew: a later change to a
   `Label` or `TextBox`, or a tab chosen from code, doesn't appear in the PNG. Assert on properties,
   and judge appearance in the real window.
-- The framework is genuinely beta (NuGet `Majorsilence.Forms` 26.11.20 at time of writing). If a
+- The framework is genuinely beta (NuGet `Majorsilence.Forms` 26.11.21 at time of writing). If a
   control behaves oddly, don't assume it's your code first — reflect on the installed assembly
   (`typeof(Majorsilence.Forms.Whatever).Assembly.GetExportedTypes()` / `GetMethods()`) to check the
   real API surface rather than trusting memory of classic WinForms, and sanity-check suspicious
@@ -513,8 +511,8 @@ gap: its own UDP socket, acting as a normal-enough DHT citizen to get real traff
     `--foreground-color-on-accent`; both are neutral here, so the bar matches the menu in light and dark.
   - A rounded border of width 0 drew a one-pixel Skia hairline in 26.11.20, boxing the window's caption
     buttons (they are `Button`s). The sheet's `Button` therefore has a 1 px *transparent* border. Fixed in
-    Majorsilence.Forms [#766](https://github.com/majorsilence/Majorsilence.Forms/pull/766); once a release
-    carries it, `border: none` is fine again.
+    26.11.21 ([#766](https://github.com/majorsilence/Majorsilence.Forms/pull/766)), so `border: none` would
+    do again; the sheet still has the transparent border.
   - A `font-family` list is resolved by name, and a browser's font manager answers a name it doesn't know
     with its default face, a monospace one. Naming "Segoe UI" first turned the whole browser UI into
     typewriter text. So the sheet names no family for the window (the framework picks Segoe UI on
@@ -652,9 +650,7 @@ from the second one, byte for byte.
   certificate in Edge, Firefox 159 and Playwright's WebKit build on Windows (see "Browser
   (WebAssembly)"). Not checked: a real phone, real Safari (Playwright's WebKit is not Safari), other
   operating systems, a certificate a browser trusts, the service's own https, and a proxy on another
-  machine (`--trusted-proxy`). About 8 MB to load (brotli). There are no roles, and until a
-  Majorsilence.Forms release with #771 (above) the password boxes show empty squares (nothing is
-  readable) and arrows have no glyph.
+  machine (`--trusted-proxy`). About 8 MB to load (brotli). There are no roles.
 - **Headless mode is new and thinly exercised.** Run from a console on Windows it answered a client
   over loopback, indexed real torrents and finished a real download started through the API (see
   "Tested on a real network"); the tests cover the API and the client end to end. Not

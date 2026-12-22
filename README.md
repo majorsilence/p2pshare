@@ -563,11 +563,7 @@ goes to `artifacts/dist`.
 - **The browser version is new.** It was checked in a desktop Chromium at phone, tablet and desktop
   sizes, not on a real phone or in Safari or Firefox. It is about 8 MB to load the first time, draws
   everything on a canvas (so find-in-page and text selection work only through the accessibility
-  mirror), and some characters its built-in fonts lack show as boxes. With Majorsilence.Forms 26.11.20
-  the mouse wheel doesn't scroll in the browser (touch and the scroll bars do), and text from an emoji
-  picker or dictation doesn't arrive. Both are fixed in the framework and need its next release. The
-  **Change password** boxes show empty squares instead of dots (nothing is readable); the fix is
-  proposed upstream.
+  mirror), and some characters its built-in fonts lack (Chinese and Japanese, for one) show as boxes.
 - **The web page's Content-Security-Policy allows `data:` scripts**, because the UI toolkit loads its
   own two browser scripts that way.
 - **Headless mode is new.** It has been run from a console on Windows, tested over loopback, and run

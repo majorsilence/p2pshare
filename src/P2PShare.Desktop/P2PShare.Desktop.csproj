@@ -16,8 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Majorsilence.Forms" Version="26.11.20" />
-    <PackageReference Include="Majorsilence.Forms.Avalonia" Version="26.11.20" />
+    <PackageReference Include="Majorsilence.Forms" Version="26.11.21" />
+    <PackageReference Include="Majorsilence.Forms.Avalonia" Version="26.11.21" />
   </ItemGroup>
 
   <ItemGroup>
