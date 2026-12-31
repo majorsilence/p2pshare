@@ -39,6 +39,7 @@ public class HeadlessWindowTests : IDisposable
         public int Prunes { get; private set; }
         public ServiceStatus Status { get; set; } = ServiceStatus.Empty;
         public IReadOnlyList<TransferSnapshot> Transfers { get; set; } = Array.Empty<TransferSnapshot>();
+        public Task<MeshSnapshot> GetMeshAsync(CancellationToken token = default) => Task.FromResult(MeshSnapshot.Empty);
         public List<SearchResult> Results { get; } = new();
 
         public void SaveUi() => UiSaves++;

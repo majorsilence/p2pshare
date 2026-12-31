@@ -28,6 +28,8 @@ public sealed partial class NetworkTab : UserControl
     private readonly Notice _notice = new();
     private bool _busy;
     private readonly TextBox _log;
+    private readonly MeshView _mesh = new();
+    private Task<MeshSnapshot>? _pendingMesh;
     private readonly Queue<string> _logLines = new();
     private readonly Timer _refreshTimer;
     private readonly Action<int> _arrange;
@@ -103,6 +105,7 @@ public sealed partial class NetworkTab : UserControl
         _log.StyleClasses.Add("mono");
 
         Controls.Add(_log);
+        Controls.Add(_mesh);
         Controls.Add(logLabel);
         Controls.Add(statsPanel);
 
@@ -118,8 +121,21 @@ public sealed partial class NetworkTab : UserControl
                 if (height > 0) control.Height = height;
             }
 
-            if (Responsive.SizeFor(width) != LayoutSize.Compact)
+            // Beside the log where there is room; on a phone, with the figures it scrolls with.
+            var compact = Responsive.SizeFor(width) == LayoutSize.Compact;
+            var home = compact ? (Control)statsPanel : this;
+            if (_mesh.Parent != home)
             {
+                _mesh.Parent?.Controls.Remove(_mesh);
+                _mesh.Dock = compact ? DockStyle.None : DockStyle.Right;
+                home.Controls.Add(_mesh);
+                // Docked before the log takes the rest, and after the label and the figures.
+                if (!compact) home.Controls.SetChildIndex(_mesh, home.Controls.IndexOf(_log) + 1);
+            }
+
+            if (!compact)
+            {
+                _mesh.Width = Math.Clamp(width * 45 / 100, 280, 620);
                 At(explanation, 10, 8, Math.Min(960, width - 20), 36);
                 for (var i = 0; i < stats.Length; i++) At(stats[i], 10, 48 + 24 * i, Math.Min(780, width - 20), 20);
                 At(_indexLabel, 10, 196, width - 20, width < 960 ? 36 : 20);
@@ -150,6 +166,8 @@ public sealed partial class NetworkTab : UserControl
                     At(label, 10, y, inner, height);
                     y += height + 4;
                 }
+                At(_mesh, 10, y, inner, 300);
+                y += 308;
                 At(_indexLabel, 10, y, inner, 56);
                 y += 62;
                 At(keepLabel, 10, y + 4, 100);
@@ -293,9 +311,28 @@ public sealed partial class NetworkTab : UserControl
         }
     }
 
+    internal MeshView Mesh => _mesh;
+    internal bool AskedForMesh => _pendingMesh is not null;
+
+    /// <summary>
+    /// Shows the answer to the last question and asks the next one. Like the search tab, the timer picks the
+    /// answer up, so nothing waits on the network here; nothing is asked while another tab is in front.
+    /// </summary>
+    internal void RefreshMesh()
+    {
+        if (_pendingMesh is { IsCompleted: true } done)
+        {
+            _pendingMesh = null;
+            if (done.IsCompletedSuccessfully) _mesh.Show(done.Result);
+            else _mesh.ShowProblem(done.Exception?.InnerException?.Message ?? "The mesh could not be read.");
+        }
+        if (_pendingMesh is null && _mesh.Visible) _pendingMesh = _client.GetMeshAsync();
+    }
+
     internal void RefreshStats()
     {
         FlushLog();
+        RefreshMesh();
         var status = _client.Status;
         var crawler = status.Crawler;
         _crawlerNodesLabel.Text = _client.Problem is { } problem

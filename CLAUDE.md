@@ -194,7 +194,13 @@ Windows, and builds the web bundle on Ubuntu. `ResponsiveLayoutTests` renders ev
   desktop-only files) to WebAssembly. `Program.cs` connects with the page's session and goes to
   `/login` when it ends; window state goes to `localStorage`.
 - `src/P2PShare.Desktop/` — Majorsilence.Forms UI (desktop/Avalonia backend), also compiled into the
-  browser head. `Responsive.cs` holds the breakpoints (600/840) and the toolbar and column layout each
+  browser head. `MeshView.cs` is the live DHT mesh on the Network tab (beside the log; on a phone among the
+  figures), painted by hand from the theme's tokens: inner ring = nodes that wrote to the crawler, outer
+  ring = nodes those named, angle = node id. `DhtCrawler.GetMesh` caps it at 40 + 80 nodes and gives short
+  node ids, never addresses; `IShareClient.GetMeshAsync` (`/api/mesh`) is asked once a second only while
+  the tab is in front. Drawn once from 40 s of real crawling (offscreen, light and dark, 30 December 2026);
+  not yet looked at in the real window or a browser.
+  `Responsive.cs` holds the breakpoints (600/840) and the toolbar and column layout each
   tab runs when its width changes. `LocalEngine.cs` holds what only the desktop build has (the
   `P2PShareService` constructors, a blocking test helper). One file per tab in `Tabs/`, dialogs in `Dialogs/` (`PasswordDialog`
   only when `MainForm` is given a `changePassword`, which only the browser head does), shared formatting, status notices and shell

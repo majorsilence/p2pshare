@@ -41,6 +41,8 @@ public sealed class LocalClient : IShareClient
 
     public IReadOnlyList<TransferSnapshot> Transfers => _service.Engine.GetSnapshots();
 
+    public Task<MeshSnapshot> GetMeshAsync(CancellationToken token = default) => Task.Run(_service.Crawler.GetMesh, token);
+
     public void SubscribeToActivity(Action<ActivityEntry> handler) => _service.SubscribeToActivity(handler);
 
     public Task<IReadOnlyList<SearchResult>> SearchAsync(

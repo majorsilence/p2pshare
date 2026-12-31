@@ -121,6 +121,8 @@ internal static partial class ServiceApi
 
         api.MapGet("overview", () => new Overview(service.GetStatus(), service.Engine.GetSnapshots()));
 
+        api.MapGet("mesh", () => Results.Json(service.Crawler.GetMesh(), ApiJson.Options));
+
         api.MapGet("activity", (long? after) => activity.Page(after ?? 0));
 
         api.MapGet("search", async (string? q, int? limit, string? category, bool? hideAdult, string? sort, bool? desc, bool? openOnly) =>

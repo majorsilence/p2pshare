@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using MonoTorrent.BEncoding;
+using P2PShare.Core.Api;
 
 namespace P2PShare.Core.Dht;
 
@@ -51,6 +52,11 @@ public sealed class DhtCrawler : IAsyncDisposable
 
     private const int MaxRoutingTableSize = 1000;
     private const int ClosestNodesReturned = 8;
+
+    // What the mesh view gets: enough to look like the network, few enough to tell apart and to send every second.
+    internal const int MaxMeshContacts = 40;
+    internal const int MaxMeshMentions = 80;
+    internal const int MaxMeshMentionsPerContact = 4;
 
     /// <summary>
     /// Bound on the "recently seen" info-hash filter. The public DHT carries far more distinct
@@ -108,7 +114,10 @@ public sealed class DhtCrawler : IAsyncDisposable
     /// <summary>The UDP port actually bound (differs from the requested one when 0 was asked for). 0 when stopped.</summary>
     public int LocalPort => (_udp?.Client.LocalEndPoint as IPEndPoint)?.Port ?? 0;
 
-    private sealed record RoutingEntry(NodeId Id, IPEndPoint EndPoint, DateTime LastSeenUtc);
+    /// <param name="LastContactUtc">When the node itself last sent us something; null if others have only mentioned it.</param>
+    /// <param name="ToldBy">Routing-table key of the node that last mentioned it, for the mesh view.</param>
+    private sealed record RoutingEntry(
+        NodeId Id, IPEndPoint EndPoint, DateTime LastSeenUtc, DateTime? LastContactUtc, string? ToldBy);
 
     /// <summary>Per remote node: when we may ask it for samples again, and whether a question is in flight.</summary>
     private sealed class SampleState
@@ -415,7 +424,7 @@ public sealed class DhtCrawler : IAsyncDisposable
         if (r.TryGetValue("nodes", out var nodesVal) && nodesVal is BEncodedString nodesStr)
             foreach (var (id, ep) in DecodeCompactNodes(nodesStr.Span))
                 if (IsRoutable(ep))
-                    LearnNode(id, ep);
+                    LearnNode(id, ep, toldBy: from);
 
         // BEP 51: a node that supports sampling always includes "samples", even when empty. A reply
         // to our sampling question that lacks it comes from a node that doesn't.
@@ -511,10 +520,51 @@ public sealed class DhtCrawler : IAsyncDisposable
         InfoHashObserved?.Invoke(observation);
     }
 
-    private void LearnNode(NodeId id, IPEndPoint endPoint)
+    /// <param name="toldBy">The node that mentioned it, or null when the node itself wrote to us.</param>
+    private void LearnNode(NodeId id, IPEndPoint endPoint, IPEndPoint? toldBy = null)
     {
         if (id.Equals(_selfId)) return;
-        _routingTable[endPoint.ToString()] = new RoutingEntry(id, endPoint, DateTime.UtcNow);
+        var key = endPoint.ToString();
+        var now = DateTime.UtcNow;
+        _routingTable.TryGetValue(key, out var known);
+        _routingTable[key] = new RoutingEntry(
+            id, endPoint, now, toldBy is null ? now : known?.LastContactUtc, toldBy?.ToString() ?? known?.ToldBy);
+    }
+
+    /// <summary>
+    /// A bounded picture of the routing table for the mesh view: the nodes that wrote to us most
+    /// recently, and some of the nodes those told us about. No addresses, only shortened node ids.
+    /// </summary>
+    public MeshSnapshot GetMesh()
+    {
+        var now = DateTime.UtcNow;
+        var table = _routingTable.ToArray();
+        var nodes = new List<MeshNode>();
+        var indexes = new Dictionary<string, int>();
+
+        MeshNode Describe(RoutingEntry entry, DateTime when, int toldBy) => new(
+            Convert.ToHexString(entry.Id.Span[..4]), entry.LastContactUtc is not null, Math.Max(0, (now - when).TotalSeconds), toldBy);
+
+        var contacts = table.Where(e => e.Value.LastContactUtc is not null)
+            .OrderByDescending(e => e.Value.LastContactUtc).Take(MaxMeshContacts).ToList();
+        for (var i = 0; i < contacts.Count; i++) indexes[contacts[i].Key] = i;
+        foreach (var (key, entry) in contacts)
+        {
+            var toldBy = entry.ToldBy is { } teller && teller != key && indexes.TryGetValue(teller, out var t) ? t : -1;
+            nodes.Add(Describe(entry, entry.LastContactUtc!.Value, toldBy));
+        }
+
+        // A few per teller, so one long answer doesn't fill the whole outer ring.
+        var perTeller = new int[contacts.Count];
+        foreach (var (_, entry) in table.Where(e => e.Value.LastContactUtc is null).OrderByDescending(e => e.Value.LastSeenUtc))
+        {
+            if (nodes.Count >= contacts.Count + MaxMeshMentions) break;
+            if (entry.ToldBy is null || !indexes.TryGetValue(entry.ToldBy, out var teller)) continue;
+            if (perTeller[teller]++ >= MaxMeshMentionsPerContact) continue;
+            nodes.Add(Describe(entry, entry.LastSeenUtc, teller));
+        }
+
+        return new MeshSnapshot(Convert.ToHexString(_selfId.Span[..4]), nodes);
     }
 
     private IEnumerable<(NodeId Id, IPEndPoint EndPoint)> ClosestKnownNodes(NodeId target)

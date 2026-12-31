@@ -186,6 +186,42 @@ public class DhtCrawlerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_mesh_shows_who_wrote_to_us_and_whom_they_named_without_addresses()
+    {
+        // No housekeeping during the test, so nothing is ever sent to the made-up addresses below.
+        await using var crawler = new DhtCrawler(Array.Empty<(string, int)>(), TimeSpan.FromHours(1));
+        await crawler.StartAsync(0, CancellationToken.None);
+        using var alice = NewClient();
+
+        // Alice names more nodes than one contact may add to the picture.
+        var named = new List<byte>();
+        for (byte i = 1; i <= 10; i++)
+        {
+            named.AddRange(Net.Bytes(20, i));
+            named.AddRange(new byte[] { 203, 0, 113, i, 0x1A, 0xE1 });
+        }
+        var answer = new BEncodedDictionary
+        {
+            { "t", new BEncodedString("zz") },
+            { "y", new BEncodedString("r") },
+            { "r", new BEncodedDictionary { { "id", Id(0xA1) }, { "nodes", new BEncodedString(named.ToArray()) } } },
+        };
+        await alice.SendAsync(answer.Encode(), new IPEndPoint(IPAddress.Loopback, crawler.LocalPort));
+        for (var i = 0; i < 100 && crawler.NodeCount < 11; i++) await Task.Delay(20);
+
+        var mesh = crawler.GetMesh();
+
+        Assert.Equal(8, mesh.SelfId.Length);
+        Assert.Equal("A1A1A1A1", mesh.Nodes[0].Id);
+        Assert.True(mesh.Nodes[0].Contacted);
+        Assert.Equal(-1, mesh.Nodes[0].ToldBy);
+        var heardOf = mesh.Nodes.Skip(1).ToList();
+        Assert.Equal(DhtCrawler.MaxMeshMentionsPerContact, heardOf.Count);
+        Assert.All(heardOf, n => { Assert.False(n.Contacted); Assert.Equal(0, n.ToldBy); });
+        Assert.DoesNotContain("203.0.113", System.Text.Json.JsonSerializer.Serialize(mesh));
+    }
+
+    [Fact]
     public async Task Stopping_releases_the_port_and_marks_the_crawler_stopped()
     {
         var port = _crawler.LocalPort;

@@ -95,6 +95,7 @@ public class ThemeTests : IDisposable
     // control colours, borders), which the sheet sets, so it takes the window's look without a rule.
     private static readonly Dictionary<string, string> KnownDefault = new(StringComparer.Ordinal)
     {
+        ["Control"] = "MeshView, which paints itself from the theme tokens",
         ["CheckBox"] = "drawn from the accent and border tokens; a rule would add nothing",
         ["TabPage"] = "a plain surface: takes the Form's background",
         ["ToolStripMenuItem"] = "styled through Menu::item and MenuDropDown::item",

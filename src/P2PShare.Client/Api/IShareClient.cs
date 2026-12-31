@@ -39,6 +39,9 @@ public interface IShareClient : IAsyncDisposable
 
     IReadOnlyList<TransferSnapshot> Transfers { get; }
 
+    /// <summary>The DHT nodes around the crawler. Asked for only while the mesh view is showing, so it is not part of the poll.</summary>
+    Task<MeshSnapshot> GetMeshAsync(CancellationToken token = default);
+
     /// <summary>Delivers every activity-log line to <paramref name="handler"/>, recent history first. Handlers run on background threads.</summary>
     void SubscribeToActivity(Action<ActivityEntry> handler);
 

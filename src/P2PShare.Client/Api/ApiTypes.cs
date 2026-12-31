@@ -27,6 +27,19 @@ public sealed record CrawlerStats(
     long SampleReplies,
     long SampledInfoHashes);
 
+/// <summary>One DHT node in the mesh view.</summary>
+/// <param name="Id">The first 8 hex digits of its node id. Its address is deliberately not part of this.</param>
+/// <param name="Contacted">It wrote to the crawler itself; false when another node only mentioned it.</param>
+/// <param name="SecondsAgo">Since it last wrote to us, or was last mentioned.</param>
+/// <param name="ToldBy">Position in <see cref="MeshSnapshot.Nodes"/> of the node that mentioned it, or -1.</param>
+public sealed record MeshNode(string Id, bool Contacted, double SecondsAgo, int ToldBy);
+
+/// <summary>The crawler's neighbourhood right now: itself, nodes it talks to, and nodes those told it about.</summary>
+public sealed record MeshSnapshot(string SelfId, IReadOnlyList<MeshNode> Nodes)
+{
+    public static MeshSnapshot Empty { get; } = new("", Array.Empty<MeshNode>());
+}
+
 /// <summary>Everything the status bar and the Network tab show about the running engine.</summary>
 public sealed record ServiceStatus(
     CrawlerStats Crawler,

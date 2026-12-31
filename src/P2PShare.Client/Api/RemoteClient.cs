@@ -308,6 +308,9 @@ public sealed class RemoteClient : IShareClient
         return new UiState();
     }
 
+    public Task<MeshSnapshot> GetMeshAsync(CancellationToken token = default) =>
+        GetAsync<MeshSnapshot>("api/mesh", RequestTimeout, token);
+
     // ---- searching and transfers ----------------------------------------------------------
 
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(

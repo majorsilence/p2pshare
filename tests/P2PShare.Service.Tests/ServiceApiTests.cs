@@ -38,6 +38,17 @@ public class ServiceApiTests
     }
 
     [Fact]
+    public async Task The_mesh_is_served_to_a_client_and_to_nobody_else()
+    {
+        await using var host = await RunningService.StartAsync();
+        await using var client = await host.ConnectAsync();
+        using var http = new HttpClient { BaseAddress = host.Address };
+
+        Assert.Equal(host.Service.Crawler.GetMesh().SelfId, (await client.GetMeshAsync()).SelfId);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.GetAsync("api/mesh")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_wrong_token_is_refused_with_a_message_a_person_can_act_on()
     {
         await using var host = await RunningService.StartAsync();
